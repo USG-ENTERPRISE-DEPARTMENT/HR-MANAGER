@@ -19,7 +19,7 @@ import { inputClass } from './ui/FormField';
 import { CountedTextarea } from './ui/CountedTextarea';
 import { GlBlockedModal, type InvalidAccount, type GlImbalance } from './ui/GlBlockedModal';
 import { SearchSelect } from './ui/SearchSelect';
-import { ScanDocumentButton } from './ui/ScanDocumentButton';
+import { DmsDocumentField, DmsDocumentLink } from './ui/DmsDocumentField';
 import { OcrScanButton, type OcrFields } from './ai/OcrScanButton';
 import { toast } from 'sonner';
 import api from '../../lib/api';
@@ -150,88 +150,6 @@ function DocPreviewModal({ url, filename, onClose }: { url: string; filename: st
           }
         </div>
       </motion.div>
-    </div>
-  );
-}
-
-// ── Document upload field ──────────────────────────────────────────────────────
-
-function DocUploadField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-  const [uploading, setUploading] = useState(false);
-  const [localBlob, setLocalBlob] = useState<string | null>(null);
-  const [preview, setPreview]     = useState(false);
-
-  const isImg = (name: string) => /\.(png|jpg|jpeg|gif|webp)$/i.test(name ?? '');
-
-  useEffect(() => { if (!value) setLocalBlob(null); }, [value]);
-
-  async function handleFile(file: File | undefined) {
-    if (!file) return;
-    if (file.type.startsWith('image/')) setLocalBlob(URL.createObjectURL(file));
-    else setLocalBlob(null);
-    setUploading(true);
-    try {
-      const fd = new FormData();
-      fd.append('file', file);
-      const res = await api.post('/employees/documents/upload', fd, { headers: { 'Content-Type': 'multipart/form-data' } });
-      const filename = res.data.data?.filename ?? res.data?.filename;
-      if (filename) onChange(filename);
-      else toast.error('Upload failed — no filename returned');
-    } catch { toast.error('Failed to upload document'); setLocalBlob(null); }
-    finally { setUploading(false); }
-  }
-
-  const docUrl  = localBlob ?? (value ? `/v1/api/hr/documents/${value}` : null);
-  const thumbSrc = localBlob ?? (value && isImg(value) ? `/v1/api/hr/documents/${value}` : null);
-
-  return (
-    <div className="w-full min-w-0 space-y-2">
-      <div className="flex items-center gap-2 min-w-0">
-        <label className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-medium rounded-lg border cursor-pointer transition-colors
-          ${uploading ? 'opacity-50 cursor-wait border-[var(--border)] bg-[var(--bg)]' : 'border-[var(--border)] bg-[var(--bg)] hover:bg-[var(--surface-hover)] text-[var(--text-secondary)]'}`}>
-          <input type="file" className="hidden" accept=".pdf,.jpg,.jpeg,.png"
-            disabled={uploading} onChange={e => handleFile(e.target.files?.[0])} />
-          <UploadCloud size={13} className={uploading ? 'animate-pulse text-[var(--accent)]' : ''} />
-          {uploading ? 'Uploading…' : value ? 'Replace' : 'Choose File'}
-        </label>
-        <ScanDocumentButton />
-
-        {value && !uploading && <>
-          <span className="text-[12px] text-[var(--text-secondary)] truncate min-w-0 flex-1">{value}</span>
-          <button type="button" onClick={() => setPreview(true)}
-            className="shrink-0 action-btn text-[var(--accent)]" title="View document">
-            <Eye size={13} />
-          </button>
-          <button type="button" onClick={() => { onChange(''); setLocalBlob(null); }}
-            className="shrink-0 text-[var(--text-muted)] hover:text-[var(--danger)] transition-colors">
-            <X size={13} />
-          </button>
-        </>}
-        {!value && !uploading && <span className="text-[12px] text-[var(--text-muted)]">No file chosen</span>}
-      </div>
-
-      {/* Thumbnail for images */}
-      {thumbSrc && (
-        <button type="button" onClick={() => setPreview(true)}
-          className="block w-full rounded-lg overflow-hidden border border-[var(--border)] bg-slate-50 hover:opacity-90 transition-opacity">
-          <img src={thumbSrc} alt="preview" className="w-full max-h-32 object-contain"
-            onError={e => { (e.currentTarget.parentElement as HTMLElement).style.display = 'none'; }} />
-        </button>
-      )}
-
-      {/* PDF / non-image indicator */}
-      {value && !isImg(value) && !uploading && (
-        <button type="button" onClick={() => setPreview(true)}
-          className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--accent)] hover:underline">
-          <FileText size={12} /> View attached document
-        </button>
-      )}
-
-      <AnimatePresence>
-        {preview && docUrl && (
-          <DocPreviewModal url={docUrl} filename={value} onClose={() => setPreview(false)} />
-        )}
-      </AnimatePresence>
     </div>
   );
 }
@@ -541,6 +459,13 @@ function MedicalDetailPanel({ record: initialRecord, type, adminMode, onClose, o
             </span>
           </DetailRow>
 
+          {record.document_id ? (
+            <div className="space-y-2">
+              <p className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-wider">Supporting Document</p>
+              <DmsDocumentLink documentId={String(record.document_id)} />
+            </div>
+          ) : null}
+
           {attachment ? (
             <div className="space-y-2">
               <p className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-wider">Attachment</p>
@@ -559,7 +484,7 @@ function MedicalDetailPanel({ record: initialRecord, type, adminMode, onClose, o
                 <Eye size={12} className="shrink-0 opacity-60" />
               </button>
             </div>
-          ) : (
+          ) : record.document_id ? null : (
             <div>
               <p className="text-[10px] font-semibold text-[var(--text-muted)] uppercase tracking-wider mb-0.5">Attachment</p>
               <span className="text-[12px] text-[var(--text-muted)]">No document attached</span>
@@ -763,7 +688,7 @@ function StaffMedicalTab({ adminMode, currentEmpId }: { adminMode?: boolean; cur
   const [sel, setSel]           = useState<any>(null);
   const [viewRec, setViewRec]   = useState<any>(null);
   const [limitOver, setLimitOver] = useState<{ over: number; cur: string } | null>(null);
-  const blank = { employee: '', admission_date: '', discharged_date: '', admission_type: '', illness_type: '', medication: '', hospital: '', physician: '', cost: '', attachment1: '' };
+  const blank = { employee: '', admission_date: '', discharged_date: '', admission_type: '', illness_type: '', medication: '', hospital: '', physician: '', cost: '', attachment1: '', document_id: '' };
   const [f, setF] = useState(blank);
   const set = (k: string, v: any) => setF(p => ({ ...p, [k]: v }));
 
@@ -791,6 +716,7 @@ function StaffMedicalTab({ adminMode, currentEmpId }: { adminMode?: boolean; cur
       physician:      row.physician      ?? '',
       cost:           String(row.cost    ?? ''),
       attachment1:    row.attachment1    ?? '',
+      document_id:    row.document_id    ?? '',
     });
     setOpen(true);
   }
@@ -933,10 +859,11 @@ function StaffMedicalTab({ adminMode, currentEmpId }: { adminMode?: boolean; cur
                   onChange={e => set('cost', e.target.value)}
                   onWheel={e => e.currentTarget.blur()} />
               </F>
-              <F label="Attach Document">
-                <DocUploadField value={f.attachment1} onChange={v => set('attachment1', v)} />
-              </F>
             </div>
+            <F label="Supporting Document">
+              <DmsDocumentField value={f.document_id} onChange={v => set('document_id', v)}
+                description={`Medical claim${f.illness_type ? `: ${f.illness_type}` : ''}`} />
+            </F>
           </FormModal>
         )}
       </AnimatePresence>
@@ -988,7 +915,7 @@ function DependentMedicalTab({ adminMode, currentEmpId }: { adminMode?: boolean;
   const [sel, setSel]           = useState<any>(null);
   const [viewRec, setViewRec]   = useState<any>(null);
   const [limitOver, setLimitOver] = useState<{ over: number; cur: string } | null>(null);
-  const blank = { employee: '', dependent_id: '', relationship: '', dob: '', date_attended: '', date_discharged: '', admission_type: '', illness_type: '', medication: '', hospital: '', physician: '', cost: '', attachment1: '' };
+  const blank = { employee: '', dependent_id: '', relationship: '', dob: '', date_attended: '', date_discharged: '', admission_type: '', illness_type: '', medication: '', hospital: '', physician: '', cost: '', attachment1: '', document_id: '' };
   const [f, setF] = useState(blank);
   const set = (k: string, v: any) => setF(p => ({ ...p, [k]: v }));
 
@@ -1043,6 +970,7 @@ function DependentMedicalTab({ adminMode, currentEmpId }: { adminMode?: boolean;
       physician:      row.physician           ?? '',
       cost:           String(row.cost         ?? ''),
       attachment1:    row.attachment1         ?? '',
+      document_id:    row.document_id         ?? '',
     });
     setOpen(true);
   }
@@ -1196,10 +1124,11 @@ function DependentMedicalTab({ adminMode, currentEmpId }: { adminMode?: boolean;
                   onChange={e => set('cost', e.target.value)}
                   onWheel={e => e.currentTarget.blur()} />
               </F>
-              <F label="Attach Document">
-                <DocUploadField value={f.attachment1} onChange={v => set('attachment1', v)} />
-              </F>
             </div>
+            <F label="Supporting Document">
+              <DmsDocumentField value={f.document_id} onChange={v => set('document_id', v)}
+                description={`Medical claim${f.illness_type ? `: ${f.illness_type}` : ''}`} />
+            </F>
           </FormModal>
         )}
       </AnimatePresence>

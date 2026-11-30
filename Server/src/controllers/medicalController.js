@@ -462,6 +462,20 @@ function persistInlineAttachment(value) {
   }
 }
 
+/**
+ * The claim's DMS document ID from the request body (`document_id`), trimmed; '' / null clear it.
+ * Returns undefined when the field is absent so an update leaves the stored value alone.
+ * Capped at the column width (VARCHAR(100)): an over-long value returns false, and the caller refuses
+ * the request rather than truncating an ID.
+ */
+function documentIdFromBody(body) {
+  if (!body || body.document_id === undefined) return undefined;
+  const v = String(body.document_id ?? '').trim();
+  if (v.length > 100) return false;
+  return v || null;
+}
+const DOCUMENT_ID_TOO_LONG = 'document_id must be at most 100 characters';
+
 function attachmentsFromReq(req) {
   const files = Array.isArray(req.files) ? req.files : [];
   return {
@@ -483,6 +497,8 @@ exports.createStaffMedical = asyncHandler(async (req, res) => {
   if (!admission_date) return respond.badReq(res, 'Admission date is required');
   if (!illness_type)   return respond.badReq(res, 'Illness type is required');
   if (!cost)           return respond.badReq(res, 'Cost is required');
+  const documentId = documentIdFromBody(req.body);
+  if (documentId === false) return respond.badReq(res, DOCUMENT_ID_TOO_LONG);
 
   const attach = attachmentsFromReq(req);
   const row = await prisma.staffmedical.create({
@@ -500,6 +516,7 @@ exports.createStaffMedical = asyncHandler(async (req, res) => {
       attachment1:     attach.attachment1,
       attachment2:     attach.attachment2,
       attachment3:     attach.attachment3,
+      document_id:     documentId ?? null,
       status:          'Draft',
       posted_by:       String(req.user?.id ?? ''),
       createdAt:       new Date(),
@@ -752,6 +769,8 @@ exports.updateStaffMedical = asyncHandler(async (req, res) => {
     illness_type, medication, hospital, physician, cost,
     mode_of_payment, status, attachment1, rejection_reason,
   } = req.body;
+  const documentId = documentIdFromBody(req.body);
+  if (documentId === false) return respond.badReq(res, DOCUMENT_ID_TOO_LONG);
 
   // Status + approval tracking via raw SQL to avoid Prisma enum mapping issues
   if (status) {
@@ -772,7 +791,8 @@ exports.updateStaffMedical = asyncHandler(async (req, res) => {
 
   const hasOtherFields = employee || admission_date || discharged_date !== undefined ||
     admission_type !== undefined || illness_type || medication || hospital !== undefined ||
-    physician !== undefined || cost || mode_of_payment !== undefined || attachment1 !== undefined;
+    physician !== undefined || cost || mode_of_payment !== undefined || attachment1 !== undefined ||
+    documentId !== undefined;
 
   if (hasOtherFields) {
     await prisma.staffmedical.update({
@@ -789,6 +809,7 @@ exports.updateStaffMedical = asyncHandler(async (req, res) => {
         ...(cost            && { cost: parseFloat(cost) }),
         ...(mode_of_payment !== undefined && { mode_of_payment: mode_of_payment || null }),
         ...(attachment1     !== undefined && { attachment1: persistInlineAttachment(attachment1) || null }),
+        ...(documentId      !== undefined && { document_id: documentId }),
         updatedAt: new Date(),
       },
     });
@@ -869,6 +890,8 @@ exports.createDependentMedical = asyncHandler(async (req, res) => {
   if (!date_attended) return respond.badReq(res, 'Date attended is required');
   if (!illness_type)  return respond.badReq(res, 'Illness type is required');
   if (!cost)          return respond.badReq(res, 'Cost is required');
+  const documentId = documentIdFromBody(req.body);
+  if (documentId === false) return respond.badReq(res, DOCUMENT_ID_TOO_LONG);
 
   const attach = attachmentsFromReq(req);
 
@@ -900,6 +923,7 @@ exports.createDependentMedical = asyncHandler(async (req, res) => {
       attachment1:          attach.attachment1,
       attachment2:          attach.attachment2,
       attachment3:          attach.attachment3,
+      document_id:          documentId ?? null,
       status:               'Draft',
       posted_by:            String(req.user?.id ?? ''),
       dependent_id:         dependent_id ? toBigInt(dependent_id) : null,
@@ -922,6 +946,8 @@ exports.updateDependentMedical = asyncHandler(async (req, res) => {
     illness_type, medication, hospital, physician, cost,
     mode_of_payment, status, attachment1, rejection_reason,
   } = req.body;
+  const documentId = documentIdFromBody(req.body);
+  if (documentId === false) return respond.badReq(res, DOCUMENT_ID_TOO_LONG);
 
   let dependantName;
   if (dependent_id) {
@@ -949,7 +975,8 @@ exports.updateDependentMedical = asyncHandler(async (req, res) => {
   const hasOtherFieldsDep = employee || date_attended || date_discharged !== undefined ||
     dependantName !== undefined || relationship !== undefined || dob !== undefined ||
     admission_type !== undefined || illness_type || medication || hospital !== undefined ||
-    physician !== undefined || cost || mode_of_payment !== undefined || attachment1 !== undefined;
+    physician !== undefined || cost || mode_of_payment !== undefined || attachment1 !== undefined ||
+    documentId !== undefined;
 
   if (hasOtherFieldsDep) {
     await prisma.dependentmedical.update({
@@ -969,6 +996,7 @@ exports.updateDependentMedical = asyncHandler(async (req, res) => {
         ...(cost           && { cost: parseFloat(cost) }),
         ...(mode_of_payment !== undefined && { mode_of_payment: mode_of_payment || null }),
         ...(attachment1     !== undefined && { attachment1: persistInlineAttachment(attachment1) || null }),
+        ...(documentId      !== undefined && { document_id: documentId }),
       },
     });
     // Editing a rejected record restores it to Draft so it can be resubmitted (literal status → auto-cast)

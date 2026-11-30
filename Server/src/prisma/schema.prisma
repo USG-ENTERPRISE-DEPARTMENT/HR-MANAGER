@@ -2161,6 +2161,8 @@ model staffmedical {
   submitted_by     BigInt?
   document_ref     String?              @db.VarChar(100)
   payment_log      String?              @db.Text
+  /// ID of the claim's supporting document in the DMS (from scanning or uploading). Not document_ref, which is the GL posting reference.
+  document_id      String?              @db.VarChar(100)
 }
 
 /// The underlying table does not contain a valid unique identifier and can therefore currently not be handled by Prisma Client.
@@ -2486,6 +2488,8 @@ model dependentmedical {
   submitted_by          BigInt?
   document_ref          String?                 @db.VarChar(100)
   payment_log           String?                 @db.Text
+  /// ID of the claim's supporting document in the DMS (from scanning or uploading). Not document_ref, which is the GL posting reference.
+  document_id           String?                 @db.VarChar(100)
 }
 
 /// The underlying table does not contain a valid unique identifier and can therefore currently not be handled by Prisma Client.

@@ -7,7 +7,7 @@ const realtime = require('../helpers/realtime');
 // mounted before the global checkToken. After any successful write under a watched prefix
 // (medical, leave, payroll runs, …) open web pages are told to refetch. See helpers/realtime.js.
 router.use(realtime.changeBroadcaster);
-const { registerUser, loginUser, logoutUser, getAllUsers, getUserById, updateUser, changePassword, deactivateUser, activateUser,updateUserStatus,getMe,updateUserTheme } = require("../controllers/userController.js");
+const { registerUser, loginUser, logoutUser, getAllUsers, getUserById, updateUser, changePassword, deactivateUser, activateUser,updateUserStatus,getMe,updateUserTheme,getScannerContext } = require("../controllers/userController.js");
 const xauth = require('../controllers/xauthController');
 const { assignRoleToUser, revokeRoleFromUser, assignPermissionToUser, revokePermissionFromUser, getAllRoles, getAllPermissions, getUserAccess, addRole, deleteRole, updateRole, updateRoleStatus, syncRolesToStaff360 } = require('../controllers/rolePermissionController');
 const roleGuard       = require('../middleware/roleGuard');
@@ -186,6 +186,9 @@ router.use('/me', require('./meRoutes'));
 // All routes below require a valid token
 // ─────────────────────────────────────────────
 router.use(checkToken);
+
+// Staff code + branch code of the logged-in user, for the DMS document scanner URL (ScanDocumentButton).
+router.get('/user/scanner-context', getScannerContext);
 
 // One-time ticket for opening the realtime stream (GET /realtime/stream?ticket=…).
 router.post('/realtime/ticket', (req, res) => {

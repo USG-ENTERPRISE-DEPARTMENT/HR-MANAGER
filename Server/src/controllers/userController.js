@@ -1067,7 +1067,51 @@ const updateUserTheme = asyncHandler(async (req, res) => {
 });
 
 
+/**
+ * GET /user/scanner-context — who the DMS document scanner should record as the scanner.
+ *
+ * The scanner page (docscanner/dms/scan?scannedby=…&branch=…) is opened from the browser, so the client
+ * asks here for the logged-in user's staff code (employee.employee_id, e.g. P2019025) and the comp_code
+ * of their branch. Resolved per request rather than taken from the login payload, so a branch transfer
+ * applies at once and sessions that logged in before this existed still work.
+ *
+ * Fallbacks: an account with no linked employee (admin-only logins) scans as DOC_SCANNER_DEFAULT_USER,
+ * then POSTING_POSTED_BY (the same system identifier GL postings use), then its username; an employee
+ * with no branch set scans under DOC_SCANNER_DEFAULT_BRANCH, else '000' (head office).
+ */
+const getScannerContext = asyncHandler(async (req, res) => {
+  const { prisma } = helper;
+  const defaultBranch = process.env.DOC_SCANNER_DEFAULT_BRANCH || '000';
+  const empId = req.user?.employeeId;
+
+  let emp = null;
+  if (empId != null && String(empId).trim() !== '') {
+    emp = await prisma.employee
+      .findUnique({ where: { id: BigInt(empId) }, select: { employee_id: true, branchId: true } })
+      .catch(() => null);
+  }
+
+  let branch = null;
+  if (emp?.branchId != null) {
+    const s = await prisma.companystructures
+      .findUnique({ where: { id: emp.branchId }, select: { comp_code: true } })
+      .catch(() => null);
+    branch = String(s?.comp_code ?? '').trim() || null;
+  }
+
+  const staffCode = String(emp?.employee_id ?? '').trim() || null;
+  respond.ok(res, 'Scanner context', {
+    scannedBy: staffCode
+      || process.env.DOC_SCANNER_DEFAULT_USER || process.env.POSTING_POSTED_BY || req.user?.username || '',
+    branch:    branch || defaultBranch,
+    // So the UI can say when a fallback is in use rather than the user's own details.
+    linkedEmployee: !!staffCode,
+    branchFromEmployee: !!branch,
+  });
+});
+
 module.exports = {
+  getScannerContext,
   registerUser,
   loginUser,
   logoutUser,
