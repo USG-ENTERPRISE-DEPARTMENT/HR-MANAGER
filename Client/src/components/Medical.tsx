@@ -809,7 +809,7 @@ function StaffMedicalTab({ adminMode, currentEmpId }: { adminMode?: boolean; cur
             onClose={() => setOpen(false)}
             onSave={handleSave}
             saveLabel={saving ? 'Saving…' : 'Save'}>
-            <div className="flex items-center justify-between gap-2 mb-3 px-3 py-2 rounded-lg bg-[var(--purple-dim)] border border-[var(--border)]">
+            {/* <div className="flex items-center justify-between gap-2 mb-3 px-3 py-2 rounded-lg bg-[var(--purple-dim)] border border-[var(--border)]">
               <span className="text-[11.5px] text-[var(--text-secondary)]">Have a receipt? Let AI read it and fill the fields.</span>
               <OcrScanButton onExtract={(x: OcrFields) => setF(p => ({
                 ...p,
@@ -818,7 +818,7 @@ function StaffMedicalTab({ adminMode, currentEmpId }: { adminMode?: boolean; cur
                 ...(x.hospital ? { hospital: String(x.hospital) } : {}),
                 ...(x.description && !p.illness_type ? { illness_type: String(x.description) } : {}),
               }))} />
-            </div>
+            </div> */}
             <F label="Employee" required>
               <SearchSelect value={f.employee} onChange={v => set('employee', v)}
                 options={employees} placeholder="Select employee…" disabled={!adminMode || !!currentEmpId} />
