@@ -1135,3 +1135,5 @@ exports.post    = asyncHandler((req, res) => repost(req, res, 'Approved', 'poste
 
 // Exposed for tests.
 exports._internal = { serviceBetween, trunc2, computeSettlement, totalsOf };
+// Used by helpers/glBankRejection.js to record a core banking rejection in the settlement's history.
+exports.writeLog = writeLog;

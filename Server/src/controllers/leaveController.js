@@ -577,6 +577,10 @@ exports.runDailyLeaveGL = async function () {
   }
 };
 
+// Used by helpers/glBankRejection.js to record a core banking rejection in the leave's history.
+// (A function declaration, so it is hoisted and safe to export above its definition.)
+exports.writeLog = writeLog;
+
 // POST /leave/retry-gl/:id — HR/admin only. Retry a failed GL posting for a leave's allowance payment.
 exports.retryLeaveGL = asyncHandler(async (req, res) => {
   const isAdmin = req.user?.roles?.some(r => ['admin', 'super-admin'].includes(r));

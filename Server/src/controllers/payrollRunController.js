@@ -6,6 +6,7 @@ const { logActivity, fromReq } = require('./auditController');
 const { notifyUser, notifyUsersWithPermission, notifyUsersWithRole } = require('../helpers/notificationHelper');
 const { postToGL }    = require('../helpers/glHelper');
 const { findGLReference } = require('../helpers/glReferenceLookup');
+const { rejectNonPayrollPosting, findPosting: findNonPayrollPosting, findRejectedPosting } = require('../helpers/glBankRejection');
 const { getApiConfig } = require('./apiIntegrationController');
 const _parser = new Parser({ operators: { logical: false, comparison: false, conditional: false } });
 
@@ -1795,6 +1796,10 @@ const duplicatePayrollRun = asyncHandler(async (req, res) => {
 // recording that saves HR working it out. It is stored in the reason and the audit trail, never used
 // to select the run.
 //
+// Despite the path, the bank calls this for EVERY posting it rejects. A reference that is not a payroll
+// run is handed to helpers/glBankRejection.js, which puts the medical / leave allowance / out of
+// station / end of service record back into its module's retryable GL Failed state.
+//
 // Authenticated with the shared API key only (no x-employee-id) — the caller is a server, not a
 // person. See middleware/mobileAuth.js `apiKeyOnly`.
 const rejectPayrollFromBank = asyncHandler(async (req, res) => {
@@ -1802,11 +1807,28 @@ const rejectPayrollFromBank = asyncHandler(async (req, res) => {
   const reason     = String(req.body?.reason ?? '').trim();
   const employeeId = req.body?.employeeId != null ? String(req.body.employeeId).trim() : '';
 
-  if (!reference) return respond.badReq(res, 'reference is required (the GL document reference for the payroll run)');
+  if (!reference) return respond.badReq(res, 'reference is required (the GL document reference for the posting)');
   if (!reason)    return respond.badReq(res, 'reason is required');
 
+  // Resolve the employee for the audit note only; an unknown code is not an error.
+  let employeeNote = null;
+  if (employeeId) {
+    const [emp] = await query`
+      SELECT employee_id, TRIM(CONCAT(COALESCE(firstName,''), ' ', COALESCE(lastName,''))) AS name
+      FROM employee WHERE employee_id = ${employeeId} OR CAST(id AS CHAR) = ${employeeId} LIMIT 1`
+      .catch(() => []);
+    employeeNote = emp ? `${emp.name} (${emp.employee_id})` : employeeId;
+  }
+
   const [run] = await query`${RUNS_SELECT} WHERE pr.document_ref = ${reference} LIMIT 1`;
-  if (!run) return respond.notFound(res, `No payroll run found for reference "${reference}"`);
+  if (!run) {
+    // The bank sends every rejection here, whichever module posted it — medical, leave allowance,
+    // out of station, end of service. Those records go back to their own retryable GL Failed state.
+    const other = await rejectNonPayrollPosting(reference, { reason, employeeNote, req });
+    if (!other) return respond.notFound(res, `No GL posting found for reference "${reference}"`);
+    if (other.code === 'conflict') return respond.badReq(res, other.message);
+    return respond.ok(res, other.message, other.data);
+  }
 
   // Already rejected → succeed without changing anything. A callback can be retried or delivered
   // twice, and the second delivery must not look like a failure to the bank.
@@ -1826,16 +1848,6 @@ const rejectPayrollFromBank = asyncHandler(async (req, res) => {
   if (run.status !== 'Bank Pending' && run.status !== 'Completed') {
     return respond.badReq(res,
       `Payroll run "${run.name}" is ${run.status}, not Bank Pending or Completed — only a run that has been posted to the core banking system can be rejected by it`);
-  }
-
-  // Resolve the employee for the audit note only; an unknown code is not an error.
-  let employeeNote = null;
-  if (employeeId) {
-    const [emp] = await query`
-      SELECT employee_id, TRIM(CONCAT(COALESCE(firstName,''), ' ', COALESCE(lastName,''))) AS name
-      FROM employee WHERE employee_id = ${employeeId} OR CAST(id AS CHAR) = ${employeeId} LIMIT 1`
-      .catch(() => []);
-    employeeNote = emp ? `${emp.name} (${emp.employee_id})` : employeeId;
   }
 
   const fullReason = employeeNote
@@ -1974,10 +1986,29 @@ const confirmPayrollFromBank = asyncHandler(async (req, res) => {
   const reference = String(req.body?.reference ?? '').trim();
   const note      = req.body?.note != null ? String(req.body.note).trim() : '';
 
-  if (!reference) return respond.badReq(res, 'reference is required (the GL document reference for the payroll run)');
+  if (!reference) return respond.badReq(res, 'reference is required (the GL document reference for the posting)');
 
   const [run] = await query`${RUNS_SELECT} WHERE pr.document_ref = ${reference} LIMIT 1`;
-  if (!run) return respond.notFound(res, `No payroll run found for reference "${reference}"`);
+  if (!run) {
+    // Non-payroll postings (medical, leave allowance, out of station, end of service) are marked paid
+    // the moment the GL accepts them and have no Bank Pending stage, so a confirmation needs no
+    // change — but it must still succeed, or the bank's procedure raises an error for a valid posting.
+    const other = await findNonPayrollPosting(reference);
+    if (!other) {
+      // Same rule as a rejected payroll run: once rejected, the reference has left the bank's approval
+      // tray, so a later confirmation means the two systems disagree — say so rather than 404.
+      const rejected = await findRejectedPosting(reference);
+      if (rejected) {
+        return respond.badReq(res,
+          `${rejected.target.label} "${await rejected.target.name(rejected.row)}" was rejected by core banking under this reference and is ${rejected.target.failedStatus} — it cannot be confirmed`);
+      }
+      return respond.notFound(res, `No GL posting found for reference "${reference}"`);
+    }
+    return respond.ok(res, `${other.target.label} posting confirmed`, {
+      module: other.target.module, moduleLabel: other.target.label, id: String(other.row.rec_id),
+      reference, status: String(other.row.status),
+    });
+  }
 
   // Already confirmed → succeed without changing anything. A callback can be retried or delivered
   // twice, and the second delivery must not look like a failure to the bank. Deliberately does not

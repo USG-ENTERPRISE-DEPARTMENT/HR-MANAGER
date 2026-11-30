@@ -1007,4 +1007,6 @@ async function repost(req, res, fromStatus, label) {
   postingOutcome(res, post, await getRow(row.id));
 }
 exports.retryGL = asyncHandler((req, res) => repost(req, res, 'GL Failed', 'retried'));
+// Used by helpers/glBankRejection.js to record a core banking rejection in the request's history.
+exports.writeLog = writeLog;
 exports.post    = asyncHandler((req, res) => repost(req, res, 'Approved', 'posted'));
