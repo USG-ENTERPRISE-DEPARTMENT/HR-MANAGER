@@ -553,11 +553,13 @@ function describeAccounts(blocked, debitAccounts, creditAccounts) {
  * @param {string}  [opts.description]    Human-readable summary of the batch; falls back to gl_extra.
  * @param {string}  [opts.branch]         Top-level posting branch; falls back to gl_extra then '000'.
  * @param {string}  [opts.terminal]       Terminal identifier; falls back to gl_extra then X-FORWARDED-FOR.
+ * @param {string}  [opts.docId]          DMS ID of the document attached to this posting (e.g. a medical
+ *                                        claim's document_id). Sent as `docId`; '' when none is attached.
  * @returns {{ documentRef: string, raw: object }}
  */
 async function postToGL({
   approvedBy, referenceNo, debitAccounts, creditAccounts,
-  description, branch, terminal,
+  description, branch, terminal, docId,
 }) {
   const cfg = await getApiConfig();
   const url = cfg.gl_url;
@@ -790,6 +792,7 @@ async function postToGL({
     referenceNo,
     postedBy,
     [APPROVAL_FLAG_KEY]: needsApproval ? 'Y' : 'N',
+    docId:         String(docId ?? '').trim(),
   };
 
   if (cfg.core_api_enabled) {

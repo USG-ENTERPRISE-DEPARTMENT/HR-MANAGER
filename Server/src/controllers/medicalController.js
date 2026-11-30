@@ -271,7 +271,7 @@ function glDetail(glFail) {
 // creditAccount = employee's bankAccount from the employee record.
 // `employeeCode` is the staff-facing code from employee.employee_id (e.g. EMP001) — not the numeric
 // employee id. Both lines of this journal belong to the one employee, so both carry it.
-async function postStaffMedicalGL({ id, prefix, employeeName, illnessType, cost, approvedBy, glExpense, creditAccount, branch, currency, employeeCode }) {
+async function postStaffMedicalGL({ id, prefix, employeeName, illnessType, cost, approvedBy, glExpense, creditAccount, branch, currency, employeeCode, documentId }) {
   const amt = parseFloat(String(cost ?? 0));
   console.log(`[medical GL] MED_${prefix}_${id} — amt=${amt}, glExpense="${glExpense}", creditAccount="${creditAccount}", branch="${branch}", currency="${currency}"`);
   // Missing configuration is a FAILURE, not a skip. This used to `return null`, so the claim was
@@ -295,6 +295,7 @@ async function postStaffMedicalGL({ id, prefix, employeeName, illnessType, cost,
     referenceNo,
     description: ['Medical claim', employeeName].filter(Boolean).join(' - '),
     branch,
+    docId: documentId || '', // the claim's supporting document in the DMS
     debitAccounts: [{
       debitAmount:    amt,
       debitAccount:   glExpense,
@@ -1907,6 +1908,7 @@ exports.approveStaffMedical = asyncHandler(async (req, res) => {
         branch:        gl.branch,
         currency:      gl.currency,
         employeeCode:  emp?.employee_id || '',
+        documentId:    rec.document_id || '',
       });
       if (result) {
         glPayload = result._sentPayload;
@@ -1972,6 +1974,7 @@ exports.finalizeStaffMedical = asyncHandler(async (req, res) => {
         branch:        gl.branch,
         currency:      gl.currency,
         employeeCode:  emp?.employee_id || '',
+        documentId:    rec.document_id || '',
       });
       if (result) {
         glPayload = result._sentPayload;
@@ -2043,6 +2046,7 @@ exports.approveDependentMedical = asyncHandler(async (req, res) => {
         branch:        gl.branch,
         currency:      gl.currency,
         employeeCode:  emp?.employee_id || '',
+        documentId:    rec.document_id || '',
       });
       if (result) {
         glPayload = result._sentPayload;
@@ -2106,6 +2110,7 @@ exports.finalizeDependentMedical = asyncHandler(async (req, res) => {
         branch:        gl.branch,
         currency:      gl.currency,
         employeeCode:  emp?.employee_id || '',
+        documentId:    rec.document_id || '',
       });
       if (result) {
         glPayload = result._sentPayload;
@@ -2149,6 +2154,7 @@ async function retryMedicalGL(table, id, req) {
     branch:        gl.branch,
     currency:      gl.currency,
     employeeCode:  emp?.employee_id || '',
+    documentId:    rec.document_id || '',
   });
   return result;
 }
