@@ -287,8 +287,18 @@ function TopupReportView({ report }: { report: TopupReport }) {
   );
 }
 
-function TopupCard({ target, canRun, busy, refreshKey, onRun }: {
-  target: 'rehearsal' | 'live'; canRun: boolean; busy: boolean; refreshKey: number;
+/** Where a target resolves to on the server — host/port/database only, never credentials. */
+type TargetDb = { host: string | null; port: string | null; database: string | null; invalid?: boolean } | null;
+
+function dbLabel(db: TargetDb | undefined): string {
+  if (db === undefined) return 'loading…';
+  if (!db) return 'not configured';
+  if (db.invalid) return 'invalid connection string';
+  return `${db.database ?? '?'} @ ${db.host}:${db.port}`;
+}
+
+function TopupCard({ target, targetDb, canRun, busy, refreshKey, onRun }: {
+  target: 'rehearsal' | 'live'; targetDb: TargetDb | undefined; canRun: boolean; busy: boolean; refreshKey: number;
   onRun: (which: 'rehearsal' | 'live') => void;
 }) {
   const [history, setHistory] = useState<Topup[] | null>(null);
@@ -312,6 +322,10 @@ function TopupCard({ target, canRun, busy, refreshKey, onRun }: {
         <div className="flex-1 min-w-0">
           <p className="text-[13px] font-semibold text-[var(--text-primary)]">
             Weekly top-up — {target === 'live' ? 'LIVE database' : 'rehearsal database'}
+            <span className="ml-1.5 font-mono text-[11px] font-normal"
+                  style={{ color: target === 'live' ? '#b91c1c' : 'var(--text-muted)' }}>
+              ({dbLabel(targetDb)})
+            </span>
           </p>
           <p className="text-[12px] text-[var(--text-muted)] mt-0.5 leading-relaxed">
             Brings this database in line with the old system and reports what changed. The old system wins:
@@ -331,6 +345,9 @@ function TopupCard({ target, canRun, busy, refreshKey, onRun }: {
 
       {confirming && (
         <div className="pt-3 border-t border-[var(--border)]">
+          <p className="text-[12px] text-[var(--text-primary)] mb-1">
+            This will write to <strong className="font-mono" style={{ color: '#b91c1c' }}>{dbLabel(targetDb)}</strong>.
+          </p>
           <p className="text-[12px] text-[var(--text-primary)] mb-2">
             Type <code className="px-1 py-0.5 rounded bg-[var(--bg)] font-mono text-[11px]">MIGRATE LIVE</code> to confirm.
           </p>
@@ -417,6 +434,15 @@ export function MigrationPanel() {
   const [confirmText, setConfirmText] = useState('');
   const [job, setJob]           = useState<Job | null>(null);
   const [topupsVersion, setTopupsVersion] = useState(0);   // bumped to re-read the saved reports
+  // The actual host/database behind each target, so switching to Live always shows where it writes.
+  const [targetDbs, setTargetDbs] = useState<{ live: TargetDb; rehearsal: TargetDb } | null>(null);
+  const targetDb: TargetDb | undefined = targetDbs ? targetDbs[target] : undefined;
+
+  useEffect(() => {
+    api.get('/migration/targets')
+      .then(r => setTargetDbs(r.data?.data ?? r.data))
+      .catch(() => setTargetDbs({ live: null, rehearsal: null }));
+  }, []);
 
   // Preflight is cheap (~300ms), so check the connection as soon as the tab opens.
   useEffect(() => { void runPreflight(true); }, []);
@@ -568,6 +594,21 @@ export function MigrationPanel() {
         </div>
       </div>
 
+      {/* Where the selected target actually points. Red and prominent for Live. */}
+      <div className="flex items-center gap-2.5 px-4 py-2.5 rounded-xl border"
+           style={target === 'live'
+             ? { background: '#fef2f2', borderColor: '#fecaca' }
+             : { background: 'var(--surface)', borderColor: 'var(--border)' }}>
+        {target === 'live'
+          ? <AlertTriangle size={15} className="text-red-600 shrink-0" />
+          : <Database size={15} style={{ color: 'var(--accent)' }} className="shrink-0" />}
+        <p className="text-[12px] min-w-0 break-words"
+           style={{ color: target === 'live' ? '#b91c1c' : 'var(--text-primary)' }}>
+          <span className="font-semibold">{target === 'live' ? 'LIVE target' : 'Rehearsal target'}:</span>{' '}
+          <span className="font-mono">{dbLabel(targetDb)}</span>
+        </p>
+      </div>
+
       {/* Nothing is written by anything on this screen — say so plainly. */}
       <div className="flex gap-2.5 p-3 rounded-xl bg-blue-50 border border-blue-100">
         <Info size={15} className="text-blue-500 shrink-0 mt-0.5" />
@@ -580,6 +621,7 @@ export function MigrationPanel() {
       {/* Outside the dry-run block: a weekly top-up should not need a dry run first. */}
       <TopupCard
         target={target}
+        targetDb={targetDb}
         canRun={!!pre?.ok}
         busy={loading}
         refreshKey={topupsVersion}
@@ -853,7 +895,7 @@ export function MigrationPanel() {
                 </p>
                 <p className="text-[12px] text-[var(--text-muted)] mt-0.5 leading-relaxed">
                   {target === 'live'
-                    ? 'This writes to production. Rehearse first, and make sure the codelists and manual-migration indexes are in place.'
+                    ? `This writes to production (${dbLabel(targetDb)}). Rehearse first, and make sure the codelists and manual-migration indexes are in place.`
                     : `Writes into ${report.target.database ?? 'the rehearsal database'}. Safe to repeat — the loader matches on staff code and updates rather than duplicating.`}
                 </p>
               </div>
@@ -871,6 +913,9 @@ export function MigrationPanel() {
             {/* Typed confirmation, required by the server for the live target. */}
             {confirmLive && (
               <div className="mt-3 pt-3 border-t border-[var(--border)]">
+                <p className="text-[12px] text-[var(--text-primary)] mb-1">
+                  This will write to <strong className="font-mono" style={{ color: '#b91c1c' }}>{dbLabel(targetDb)}</strong>.
+                </p>
                 <p className="text-[12px] text-[var(--text-primary)] mb-2">
                   Type <code className="px-1 py-0.5 rounded bg-[var(--bg)] font-mono text-[11px]">MIGRATE LIVE</code> to confirm.
                 </p>

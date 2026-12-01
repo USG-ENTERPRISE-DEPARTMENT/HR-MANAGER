@@ -846,6 +846,8 @@ router.post('/reports/managers-on-leave/email',    permissionGuard('export_repor
 const migration = require('../controllers/migrationController');
 router.get ('/migration/plan',      permissionGuard('manage_settings'), migration.getPlan);
 router.get ('/migration/target',    permissionGuard('manage_settings'), migration.getTarget);
+// Host + database each target resolves to (no credentials) — shown beside the Live/Rehearsal switch.
+router.get ('/migration/targets',   permissionGuard('manage_settings'), migration.getTargets);
 router.post('/migration/preflight', permissionGuard('manage_settings'), migration.postPreflight);
 router.post('/migration/dry-run',   permissionGuard('manage_settings'), migration.postDryRun);
 router.get ('/migration/status',    permissionGuard('manage_settings'), migration.getStatus);

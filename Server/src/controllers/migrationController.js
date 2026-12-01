@@ -48,6 +48,35 @@ function rehearsalUrl() {
   return pg.replace(/\/([^/?]+)(\?|$)/, '/xhrm_migration_test$2');
 }
 
+/**
+ * Where a connection string points — host, port and database only. User and password are
+ * deliberately dropped: this is shown in the UI so the operator can see which server a run will
+ * write to before confirming it.
+ */
+function describeUrl(url) {
+  if (!url) return null;
+  try {
+    const u = new URL(url);
+    return {
+      host: u.hostname,
+      port: u.port || '5432',
+      database: decodeURIComponent(u.pathname.replace(/^\//, '')) || null,
+    };
+  } catch {
+    return { host: null, port: null, database: null, invalid: true };
+  }
+}
+
+// GET /migration/targets
+// Which database each target ('live' / 'rehearsal') resolves to on THIS server, so switching to
+// Live always shows the actual host and database name. Reads no database.
+const getTargets = asyncHandler(async (req, res) => {
+  respond.ok(res, 'Migration targets', {
+    live:      describeUrl(process.env.PG_URL),
+    rehearsal: describeUrl(rehearsalUrl()),
+  });
+});
+
 // GET /migration/plan
 // The declared plan: what would move, in what order, and which scopes are on. Static — it reads
 // no database at all, so the UI can render the shape of the migration before connecting.
@@ -207,6 +236,7 @@ const postExecute = asyncHandler(async (req, res) => {
   job = {
     running: true,
     target: which,
+    targetDb: describeUrl(targetUrl),
     mode,
     startedAt: new Date().toISOString(),
     startedMs: Date.now(),
@@ -221,7 +251,7 @@ const postExecute = asyncHandler(async (req, res) => {
     if (s) Object.assign(s, patch);
   };
 
-  logActivity({ module: 'Migration', action: 'execute_start', ...fromReq(req), details: { target: which, mode } });
+  logActivity({ module: 'Migration', action: 'execute_start', ...fromReq(req), details: { target: which, targetDb: job.targetDb, mode } });
 
   // Deliberately NOT awaited: a full load runs for about ten minutes, far longer than any sane
   // HTTP timeout. The response returns at once and the client polls GET /migration/job.
@@ -310,4 +340,4 @@ const getStatus = asyncHandler(async (req, res) => {
     : { running: false });
 });
 
-module.exports = { getPlan, postPreflight, getTarget, postDryRun, postExecute, getStatus, getJob, getTopups };
+module.exports = { getTargets, getPlan,postPreflight, getTarget, postDryRun, postExecute, getStatus, getJob, getTopups };
