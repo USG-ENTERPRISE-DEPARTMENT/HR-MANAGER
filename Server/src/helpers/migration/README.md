@@ -149,6 +149,15 @@ both, **`.env.development` (or `.env.production` when NODE_ENV=production) wins 
 Keep `PG_URL` and the `MIGRATION_*` keys in one file only. The Migration screen shows the host and
 database each target actually resolved to — check it after every restart.
 
+**Every FULL run into LIVE is a clean fresh run** (`clearTarget.js`). After the schema step, every
+table in `public` that is not on the `KEEP` list is backed up into a new schema
+`mig_backup_<YYYYMMDDHHMMSS>` and then truncated, in one transaction. Kept: logins, roles and
+permissions, app settings, lookups/code lists, leave/medical/performance/training setup, company
+documents, the app's own audit trail. Each login's employee link is saved by staff code (also in
+`<backup>._user_links`) and re-attached after the load. Top-ups and rehearsal runs never clear.
+The confirmation shows exactly what will be cleared (`GET /migration/clear-preview`). Backup
+schemas accumulate — drop old ones by hand (`DROP SCHEMA mig_backup_… CASCADE`).
+
 Before every run (full or top-up, live or rehearsal) the target's schema is brought up to date by
 `ensureSchema.js`: every `*.postgres.sql` manual migration is re-applied in filename order (they are
 all idempotent), creating any missing tables. `codelist_cuid_to_int` is excluded as a one-off

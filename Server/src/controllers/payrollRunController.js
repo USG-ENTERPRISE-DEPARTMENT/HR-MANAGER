@@ -68,9 +68,13 @@ async function attachColumnRefs(cols) {
  *   3. per-employee exceptions (employeesalary): excluded → remove; else override/add
  *   4. notch base salary injection: notch name alias + the is_notch_linked component (Basic Salary)
  *      when not already set and not excluded.
+ *   5. exception working days: component = amount × working_days / 22.
  * Null/blank amounts are skipped so calcColumn's default_value can still fire (matches old behaviour).
  * Component NAMES (uppercased) stay the keys, so calcColumn is unchanged.
  */
+// Divisor for exception working-days proration: amount × days / 22.
+const STANDARD_WORKING_DAYS = 22;
+
 async function buildSalaryByEmp(empIdBigs) {
   const salaryByEmp = {};
   const [notchLinkedComp] = await query`SELECT name FROM salarycomponent WHERE is_notch_linked = TRUE LIMIT 1`;
@@ -90,7 +94,7 @@ async function buildSalaryByEmp(empIdBigs) {
   const ntIds = [...new Set(emps.map(e => e.notch_id).filter(v => v != null).map(String))];
   const pgComps = pgIds.length ? await query`SELECT paygrade_id, component_id, CONCAT(amount, '') amount FROM paygrade_components WHERE paygrade_id IN (${Prisma.join(pgIds.map(BigInt))})` : [];
   const ntComps = ntIds.length ? await query`SELECT notch_id, component_id, CONCAT(amount, '') amount FROM notch_components WHERE notch_id IN (${Prisma.join(ntIds.map(BigInt))})` : [];
-  const exceptions = await query`SELECT employee, component, CONCAT(amount, '') amount, excluded FROM employeesalary WHERE employee IN (${empIn})`;
+  const exceptions = await query`SELECT employee, component, CONCAT(amount, '') amount, excluded, working_days FROM employeesalary WHERE employee IN (${empIn})`;
   const notchRows = await query`SELECT e.id AS employee, CONCAT(n.amount, '') amount, n.name AS notch_name FROM employee e JOIN notches n ON n.id = e.notcheId WHERE e.id IN (${empIn})`;
 
   const byKey = (rows, k) => { const m = {}; for (const r of rows) (m[String(r[k])] ??= []).push(r); return m; };
@@ -115,19 +119,30 @@ async function buildSalaryByEmp(empIdBigs) {
     (pgByGrade[String(emp.paygrade_id)] || []).forEach(r => put(r.component_id, r.amount));
     (ntByNotch[String(emp.notch_id)]    || []).forEach(r => put(r.component_id, r.amount));
     // 3. exceptions
+    const prorate = {}; // component key -> working days, applied after the notch injection below
     (excByEmp[eid] || []).forEach(r => {
       const nm = compNameById.get(String(r.component));
       if (!nm) return;
       const key = nm.toUpperCase();
-      if (r.excluded === 1 || r.excluded === true) { delete map[key]; excludedKeys.add(key); }
-      else if (hasAmt(r.amount)) { map[key] = parseFloat(r.amount) || 0; sourceCount++; }
+      if (r.excluded === 1 || r.excluded === true) { delete map[key]; excludedKeys.add(key); return; }
+      if (hasAmt(r.amount)) { map[key] = parseFloat(r.amount) || 0; sourceCount++; }
+      if (r.working_days != null && r.working_days !== '') prorate[key] = Number(r.working_days);
     });
     // 4. notch base salary injection
     const nb = notchByEmp[eid];
+    const notchAliasKey = nb ? String(nb.notch_name).toUpperCase() : null;
     if (nb) {
       const amt = parseFloat(nb.amount) || 0;
-      map[String(nb.notch_name).toUpperCase()] = amt;
+      map[notchAliasKey] = amt;
       if (notchCompKey && !(notchCompKey in map) && !excludedKeys.has(notchCompKey)) map[notchCompKey] = amt;
+    }
+    // 5. working-days proration (exceptions only): amount × days / 22. The amount is the exception's
+    //    own amount when given, otherwise the inherited paygrade/notch (or notch-linked basic) amount.
+    for (const [key, days] of Object.entries(prorate)) {
+      if (!(key in map) || !Number.isFinite(days)) continue;
+      map[key] = roundTo2(map[key] * days / STANDARD_WORKING_DAYS);
+      // Formulas may reference basic by the notch's name — keep that alias in step with the basic component.
+      if (key === notchCompKey && notchAliasKey && notchAliasKey !== key) map[notchAliasKey] = map[key];
     }
     salaryByEmp[eid] = map;
   }

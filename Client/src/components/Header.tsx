@@ -6,8 +6,10 @@ import { NotificationBell } from './NotificationBell';
 import { AssistantWidget } from './ai/AssistantWidget';
 import { UserProfileModal } from './UserProfileModal';
 import api from '@/lib/api';
+import { usePortalName } from '@/lib/branding';
 
 export function Header({ onMenuToggle, onLogout, currentUser, onNavigate }: { onMenuToggle: () => void; onLogout?: () => void; currentUser?: AppUser | null; onNavigate?: (view: string) => void }) {
+  const portalName = usePortalName();
   const [isDark, setIsDark] = useState(() => document.documentElement.classList.contains('dark'));
   const [profileOpen, setProfileOpen] = useState(false);
   const [photo, setPhoto] = useState<string | null>(null);
@@ -55,7 +57,7 @@ export function Header({ onMenuToggle, onLogout, currentUser, onNavigate }: { on
             <span className="text-white font-bold text-[15px] tracking-tight syne">HR</span>
           </div>
           <span className="text-[17px] font-bold text-[var(--text-primary)] tracking-wide hidden sm:block syne">
-            USG <span className="font-normal text-[var(--text-muted)]">Portal</span>
+            {portalName} <span className="font-normal text-[var(--text-muted)]">Portal</span>
           </span>
         </div>
       </div>

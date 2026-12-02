@@ -282,7 +282,18 @@ const getAppSetup = asyncHandler(async (req, res) => {
     // than per payslip template, so changing it does not mean editing every template.
     company_address: map.company_address ?? '',
     company_logo: map.company_logo ?? '',
+    // Short brand shown before "Portal" in the app header and on the login screen (e.g. "USG").
+    portal_name: map.portal_name ?? '',
   });
+});
+
+// GET /settings/branding — public (the login screen renders before sign-in). Returns only the
+// portal label, nothing else from App Setup.
+const getPublicBranding = asyncHandler(async (req, res) => {
+  const row = await prisma.settings
+    .findFirst({ where: { category: 'app_setup', name: 'portal_name' }, select: { value: true } })
+    .catch(() => null);
+  return respond.ok(res, 'Branding', { portal_name: row?.value ?? '' });
 });
 
 // PUT /settings/app-setup
@@ -291,6 +302,7 @@ const saveAppSetup = asyncHandler(async (req, res) => {
     company_name:    req.body.company_name,
     company_address: req.body.company_address,
     company_logo:    req.body.company_logo,
+    portal_name:     req.body.portal_name === undefined ? undefined : String(req.body.portal_name).trim(),
   };
   await prisma.$transaction(async (tx) => {
     for (const [name, value] of Object.entries(fields)) {
@@ -379,4 +391,4 @@ const regenerateMobileApiKey = asyncHandler(async (req, res) => {
   respond.ok(res, 'Mobile API key regenerated — every mobile client must be updated with this key', { key });
 });
 
-module.exports = { getEmailSettings, updateEmailSettings, sendTestEmail, getModuleSettings, saveModuleSettings, getControlSettings, saveControlSettings, getAppSetup, saveAppSetup, getNotificationSettings, saveNotificationSettings, getMessages, saveMessage, resetMessage, getMobileApiSettings, revealMobileApiKey, regenerateMobileApiKey };
+module.exports = { getEmailSettings, updateEmailSettings, sendTestEmail, getModuleSettings, saveModuleSettings, getControlSettings, saveControlSettings, getAppSetup, saveAppSetup, getPublicBranding, getNotificationSettings, saveNotificationSettings, getMessages, saveMessage, resetMessage, getMobileApiSettings, revealMobileApiKey, regenerateMobileApiKey };

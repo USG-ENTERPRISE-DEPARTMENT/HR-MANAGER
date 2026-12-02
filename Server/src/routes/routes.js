@@ -119,6 +119,8 @@ router.get('/user/refresh-token', handleRefreshToken);
 // Module visibility — public read so the pre-render fetch in main.tsx never
 // causes a 401 → refresh → logout chain on page reload.
 router.get('/settings/modules', appCfg.getModuleSettings);
+// Portal label (App Setup → Portal Name) — public so the login screen can show it before sign-in.
+router.get('/settings/branding', appCfg.getPublicBranding);
 
 // Specific document routes must come BEFORE the /:filename wildcard (with inline auth)
 router.get   ('/documents/company',     checkToken, getCompanyDocs);
@@ -848,6 +850,8 @@ router.get ('/migration/plan',      permissionGuard('manage_settings'), migratio
 router.get ('/migration/target',    permissionGuard('manage_settings'), migration.getTarget);
 // Host + database each target resolves to (no credentials) — shown beside the Live/Rehearsal switch.
 router.get ('/migration/targets',   permissionGuard('manage_settings'), migration.getTargets);
+// What a full live run clears / keeps (read-only) — shown before MIGRATE LIVE is typed.
+router.get ('/migration/clear-preview', permissionGuard('manage_settings'), migration.getClearPreview);
 router.post('/migration/preflight', permissionGuard('manage_settings'), migration.postPreflight);
 router.post('/migration/dry-run',   permissionGuard('manage_settings'), migration.postDryRun);
 router.get ('/migration/status',    permissionGuard('manage_settings'), migration.getStatus);

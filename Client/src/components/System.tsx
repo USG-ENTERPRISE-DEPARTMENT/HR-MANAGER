@@ -10,6 +10,7 @@ import { motion, AnimatePresence } from 'motion/react';
 import { ConfirmAlert } from './ConfirmAlert';
 import { useCan } from '@/hooks/useCan';
 import api from '../../lib/api';
+import { setPortalName } from '../../lib/branding';
 import { MigrationPanel } from './system/MigrationPanel';
 import { Select } from './ui/Select';
 
@@ -24,6 +25,7 @@ const initialAppSetup = {
   companyName: 'UNION SYSTEMS Global Solutions',
   companyAddress: '',
   logoName: 'usg_logo.png',
+  portalName: '',
 };
 
 /* ─────────────────────────────────────────────────────────────────────────────
@@ -106,7 +108,7 @@ export function System() {
   const [selectedItem, setSelectedItem] = useState<any>(null);
 
   /* ── App Setup form state ─────────────────────────────────────────────── */
-  const [setupForm, setSetupForm]       = useState({ companyName: '', companyAddress: '', logoName: '' });
+  const [setupForm, setSetupForm]       = useState({ companyName: '', companyAddress: '', logoName: '', portalName: '' });
   const [logoPreview, setLogoPreview]   = useState<string>('');   // object URL of the chosen logo file
   const [logoUploading, setLogoUploading] = useState(false);
 
@@ -120,6 +122,7 @@ export function System() {
           companyName: d.company_name || prev.companyName,
           companyAddress: d.company_address || '',
           logoName:    d.company_logo || '',
+          portalName:  d.portal_name || '',
         }));
       })
       .catch(() => {});
@@ -224,7 +227,7 @@ export function System() {
      HANDLERS — App Setup
   ───────────────────────────────────────────────────────────────────────── */
   const openEditSetup = () => {
-    setSetupForm({ companyName: appSetup.companyName, companyAddress: appSetup.companyAddress ?? '', logoName: appSetup.logoName });
+    setSetupForm({ companyName: appSetup.companyName, companyAddress: appSetup.companyAddress ?? '', logoName: appSetup.logoName, portalName: appSetup.portalName ?? '' });
     setLogoPreview(logoUrl(appSetup.logoName));   // show the saved logo when editing
     setIsFormOpen(true);
   };
@@ -245,8 +248,9 @@ export function System() {
 
   const handleSaveSetup = async () => {
     try {
-      await api.put('/settings/app-setup', { company_name: setupForm.companyName, company_address: setupForm.companyAddress, company_logo: setupForm.logoName });
+      await api.put('/settings/app-setup', { company_name: setupForm.companyName, company_address: setupForm.companyAddress, company_logo: setupForm.logoName, portal_name: setupForm.portalName });
       setAppSetup((prev) => ({ ...prev, ...setupForm }));
+      setPortalName(setupForm.portalName);   // header updates immediately
       setIsFormOpen(false);
       toast.success('App setup updated');
     } catch (e: any) { toast.error(e?.response?.data?.message ?? 'Failed to save app setup'); }
@@ -833,6 +837,16 @@ export function System() {
                 value={setupForm.companyName}
                 onChange={(e) => setSetupForm({ ...setupForm, companyName: e.target.value })}
                 placeholder="Enter company name"
+              />
+            </div>
+            <div>
+              <label className="label">Portal Name</label>
+              <input
+                type="text"
+                maxLength={20}
+                value={setupForm.portalName}
+                onChange={(e) => setSetupForm({ ...setupForm, portalName: e.target.value })}
+                placeholder="e.g. USG — shown as “USG Portal” in the header and login screen"
               />
             </div>
             <div>

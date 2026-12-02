@@ -379,7 +379,7 @@ function makeGradeComponentHandlers(table, fkCol, label) {
     const targetId = toBigInt(req.query.target_id);
     const where = targetId ? Prisma.sql`WHERE gc.${fk} = ${targetId}` : Prisma.empty;
     const rows = await query`
-      SELECT gc.id, gc.${fk} AS target_id, gc.component_id, gc.working_days,
+      SELECT gc.id, gc.${fk} AS target_id, gc.component_id,
              CONCAT(gc.amount, '') AS amount, sc.name AS component_name
       FROM ${tbl} gc
       LEFT JOIN salarycomponent sc ON sc.id = gc.component_id
@@ -396,9 +396,10 @@ function makeGradeComponentHandlers(table, fkCol, label) {
     const dup = await query`SELECT id FROM ${tbl} WHERE ${fk} = ${targetId} AND component_id = ${componentId} LIMIT 1`;
     if (dup.length) return respond.conflict(res, tmsg('salary.component_already_assigned', { target: label.toLowerCase() }));
     const amountValue = toDecimalString(req.body.amount);
-    await exec`INSERT INTO ${tbl} (${fk}, component_id, amount, working_days) VALUES (${targetId}, ${componentId}, ${amountValue === null ? null : Number(amountValue)}, ${toInt(req.body.working_days)})`;
+    // Working days are NOT set here: proration is a per-employee exception (employeesalary.working_days).
+    await exec`INSERT INTO ${tbl} (${fk}, component_id, amount) VALUES (${targetId}, ${componentId}, ${amountValue === null ? null : Number(amountValue)})`;
     const [created] = await query`
-      SELECT gc.id, gc.${fk} AS target_id, gc.component_id, gc.working_days, CONCAT(gc.amount, '') AS amount,
+      SELECT gc.id, gc.${fk} AS target_id, gc.component_id, CONCAT(gc.amount, '') AS amount,
              sc.name AS component_name FROM ${tbl} gc LEFT JOIN salarycomponent sc ON sc.id = gc.component_id
       WHERE gc.${fk} = ${targetId} AND gc.component_id = ${componentId}`;
     respond.created(res, tmsg('salary.component_assigned', { label }), { ...created, componentName: created?.component_name ?? null });
@@ -410,9 +411,9 @@ function makeGradeComponentHandlers(table, fkCol, label) {
     const [existing] = await query`SELECT id FROM ${tbl} WHERE id = ${id} LIMIT 1`;
     if (!existing) return respond.notFound(res, tmsg('salary.component_not_found', { label }));
     const amountValue = toDecimalString(req.body.amount);
-    await exec`UPDATE ${tbl} SET amount = ${amountValue === null ? null : Number(amountValue)}, working_days = ${toInt(req.body.working_days)} WHERE id = ${id}`;
+    await exec`UPDATE ${tbl} SET amount = ${amountValue === null ? null : Number(amountValue)} WHERE id = ${id}`;
     const [updated] = await query`
-      SELECT gc.id, gc.${fk} AS target_id, gc.component_id, gc.working_days, CONCAT(gc.amount, '') AS amount,
+      SELECT gc.id, gc.${fk} AS target_id, gc.component_id, CONCAT(gc.amount, '') AS amount,
              sc.name AS component_name FROM ${tbl} gc LEFT JOIN salarycomponent sc ON sc.id = gc.component_id WHERE gc.id = ${id}`;
     respond.ok(res, tmsg('salary.component_updated', { label }), { ...updated, componentName: updated?.component_name ?? null });
   });

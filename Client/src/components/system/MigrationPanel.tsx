@@ -419,6 +419,66 @@ function Section({ title, subtitle, children, defaultOpen = false, badge }: {
   );
 }
 
+/* ── Live clear preview ─────────────────────────────────────────────────── */
+
+type ClearPreviewData = {
+  clearTables: { table: string; rows: number }[];
+  clearTableCount: number;
+  clearRowCount: number;
+  keep: { group: string; tables: { table: string; rows: number }[] }[];
+  blocked: string[];
+};
+
+/** What a full LIVE run will wipe and keep — read-only, loaded when the confirmation opens. */
+function ClearPreview() {
+  const [p, setP] = useState<ClearPreviewData | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.get('/migration/clear-preview')
+      .then(r => setP(r.data?.data ?? r.data))
+      .catch(e => setErr(e?.response?.data?.message ?? 'Could not load what will be cleared'));
+  }, []);
+
+  if (err) return <p className="text-[12px] text-red-700 mb-2">{err}</p>;
+  if (!p) return <p className="text-[12px] text-[var(--text-muted)] mb-2"><Loader2 size={12} className="inline animate-spin mr-1" />Checking what will be cleared…</p>;
+
+  return (
+    <div className="mb-3 space-y-2">
+      <div className="p-3 rounded-lg border" style={{ background: '#fef2f2', borderColor: '#fecaca' }}>
+        <p className="text-[12px] font-semibold" style={{ color: '#b91c1c' }}>
+          Clears {n(p.clearRowCount)} rows from {p.clearTables.length} table(s) before loading
+        </p>
+        <p className="text-[11px] mt-0.5" style={{ color: '#b91c1c' }}>
+          A backup of every cleared table is kept in a <code className="font-mono">mig_backup_…</code> schema first.
+        </p>
+        <div className="flex flex-wrap gap-1 mt-2 max-h-28 overflow-y-auto">
+          {p.clearTables.map(t => (
+            <span key={t.table} className="text-[10px] px-1.5 py-0.5 rounded bg-white border border-red-100 text-red-800">
+              {t.table} <span className="opacity-60">{n(t.rows)}</span>
+            </span>
+          ))}
+        </div>
+      </div>
+      <div className="p-3 rounded-lg border border-[var(--border)] bg-[var(--bg)]">
+        <p className="text-[12px] font-semibold text-green-700">Kept as they are</p>
+        {p.keep.filter(g => g.tables.some(t => t.rows)).map(g => (
+          <p key={g.group} className="text-[11px] text-[var(--text-muted)] mt-0.5">
+            <span className="font-medium text-[var(--text-primary)]">{g.group}:</span>{' '}
+            {g.tables.filter(t => t.rows).map(t => `${t.table} (${n(t.rows)})`).join(', ')}
+          </p>
+        ))}
+        <p className="text-[11px] text-[var(--text-muted)] mt-1">
+          Logins are re-linked to their employee by staff code after the load.
+        </p>
+      </div>
+      {p.blocked.length > 0 && (
+        <p className="text-[12px] text-red-700">Cannot clear — required links: {p.blocked.join(', ')}</p>
+      )}
+    </div>
+  );
+}
+
 /* ── Main panel ─────────────────────────────────────────────────────────── */
 
 export function MigrationPanel() {
@@ -895,7 +955,7 @@ export function MigrationPanel() {
                 </p>
                 <p className="text-[12px] text-[var(--text-muted)] mt-0.5 leading-relaxed">
                   {target === 'live'
-                    ? `This writes to production (${dbLabel(targetDb)}). Rehearse first, and make sure the codelists and manual-migration indexes are in place.`
+                    ? `Clean fresh run into production (${dbLabel(targetDb)}): existing data is backed up and cleared first — logins, roles and app settings are kept. Rehearse first, and make sure the codelists and manual-migration indexes are in place.`
                     : `Writes into ${report.target.database ?? 'the rehearsal database'}. Safe to repeat — the loader matches on staff code and updates rather than duplicating.`}
                 </p>
               </div>
@@ -913,6 +973,7 @@ export function MigrationPanel() {
             {/* Typed confirmation, required by the server for the live target. */}
             {confirmLive && (
               <div className="mt-3 pt-3 border-t border-[var(--border)]">
+                <ClearPreview />
                 <p className="text-[12px] text-[var(--text-primary)] mb-1">
                   This will write to <strong className="font-mono" style={{ color: '#b91c1c' }}>{dbLabel(targetDb)}</strong>.
                 </p>

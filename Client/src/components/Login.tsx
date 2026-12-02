@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { User, Lock, ArrowRight, AlertCircle, Eye, EyeOff, KeyRound } from 'lucide-react';
 import api from '@/lib/api';
+import { usePortalName } from '@/lib/branding';
 import { setSession } from '@/lib/auth';
 import { normalizeFromLogin } from '@/lib/permissions';
 import { AppUser, LoginResponseData } from '@/types/permissions';
@@ -13,6 +14,7 @@ interface LoginProps {
 }
 
 export function Login({ onLogin }: LoginProps) {
+  const portalName = usePortalName();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -85,7 +87,7 @@ export function Login({ onLogin }: LoginProps) {
             <span className="text-white font-bold text-[15px] tracking-tight">HR</span>
           </div>
           <span className="text-[19px] font-bold text-white tracking-wide">
-            USG <span className="font-normal text-slate-400">Portal</span>
+            {portalName} <span className="font-normal text-slate-400">Portal</span>
           </span>
         </div>
         {/* <div className="hidden sm:flex items-center gap-8 text-sm font-semibold text-slate-300">

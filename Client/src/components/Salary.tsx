@@ -260,7 +260,7 @@ function ComponentAssignmentTab({ refs, canManage, activeTab, setActiveTab }: {
   const [loading, setLoading] = useState(false);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<any>(null);
-  const [form, setForm] = useState<any>({ component: '', amount: '', working_days: '' });
+  const [form, setForm] = useState<any>({ component: '', amount: '' });
   const [saving, setSaving] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<any>(null);
 
@@ -282,16 +282,16 @@ function ComponentAssignmentTab({ refs, canManage, activeTab, setActiveTab }: {
   // Reset the selected target when switching paygrade/notch
   useEffect(() => { setTargetId(''); setRows([]); }, [targetType]);
 
-  const openAdd = () => { setEditing(null); setForm({ component: '', amount: '', working_days: '' }); setModalOpen(true); };
-  const openEdit = (row: any) => { setEditing(row); setForm({ component: String(row.component_id), amount: row.amount ?? '', working_days: row.working_days ?? '' }); setModalOpen(true); };
+  const openAdd = () => { setEditing(null); setForm({ component: '', amount: '' }); setModalOpen(true); };
+  const openEdit = (row: any) => { setEditing(row); setForm({ component: String(row.component_id), amount: row.amount ?? '' }); setModalOpen(true); };
 
   const save = async () => {
     if (!targetId) return toast.error(`Select a ${targetType} first`);
     if (!editing && !form.component) return toast.error('Component is required');
     setSaving(true);
     try {
-      if (editing) await api.put(`${endpoint}/${editing.id}`, { amount: form.amount, working_days: form.working_days });
-      else await api.post(endpoint, { target_id: targetId, component: form.component, amount: form.amount, working_days: form.working_days });
+      if (editing) await api.put(`${endpoint}/${editing.id}`, { amount: form.amount });
+      else await api.post(endpoint, { target_id: targetId, component: form.component, amount: form.amount });
       toast.success(editing ? 'Updated' : 'Component assigned');
       setModalOpen(false);
       await load();
@@ -360,14 +360,13 @@ function ComponentAssignmentTab({ refs, canManage, activeTab, setActiveTab }: {
           ) : (
             <table className="w-full border-collapse">
               <thead><tr>
-                {['Component', 'Working Days', 'Amount'].map(h => <th key={h} scope="col" className="th">{h}</th>)}
+                {['Component', 'Amount'].map(h => <th key={h} scope="col" className="th">{h}</th>)}
                 {canManage && <th className="th text-right"><span className="sr-only">Actions</span></th>}
               </tr></thead>
               <tbody>
                 {rows.length ? rows.map((row, i) => (
                   <motion.tr key={row.id ?? i} className="tr" initial={{ opacity: 0, x: -8 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.04 + i * 0.03 }}>
                     <td className="td font-medium text-[var(--text-primary)]">{row.componentName ?? '-'}</td>
-                    <td className="td">{row.working_days ?? '-'}</td>
                     <td className="td">{fmtMoney(row.amount)}</td>
                     {canManage && (
                       <td className="td"><div className="flex justify-end">
@@ -379,7 +378,7 @@ function ComponentAssignmentTab({ refs, canManage, activeTab, setActiveTab }: {
                     )}
                   </motion.tr>
                 )) : (
-                  <tr><td colSpan={4} className="td text-center py-10 text-[var(--text-muted)]">No components assigned to this {targetType} yet.</td></tr>
+                  <tr><td colSpan={3} className="td text-center py-10 text-[var(--text-muted)]">No components assigned to this {targetType} yet.</td></tr>
                 )}
               </tbody>
             </table>
@@ -411,7 +410,6 @@ function ComponentAssignmentTab({ refs, canManage, activeTab, setActiveTab }: {
               </p>
             </div>
           )}
-          <div className="mb-4"><label className="label">No. of working days</label><input type="number" value={form.working_days} onChange={(e) => setForm((f: any) => ({ ...f, working_days: e.target.value }))} placeholder="e.g. 20" /></div>
           <div className="mb-4"><label className="label">Amount</label><input type="number" value={form.amount} onChange={(e) => setForm((f: any) => ({ ...f, amount: e.target.value }))} placeholder="0.00" /></div>
         </FormModal>
       )}
@@ -654,6 +652,12 @@ export function Salary() {
   const validate = () => {
     if (activeTab === 'Components' && !form.name?.trim()) return 'Component name is required';
     if (activeTab === 'Exceptions' && (!form.employees?.length || !form.component)) return 'Employee and component are required';
+    if (activeTab === 'Exceptions' && !form.excluded) {
+      const hasAmount = form.amount !== '' && form.amount != null;
+      const hasDays = form.working_days !== '' && form.working_days != null;
+      if (!hasAmount && !hasDays) return 'Enter an amount, a number of working days, or both';
+      if (hasDays && (Number(form.working_days) < 0 || Number(form.working_days) > 22)) return 'Working days must be between 0 and 22';
+    }
     if (activeTab === 'Exceptions') {
       const duplicates = rows.filter((row: any) =>
         String(row.component) === String(form.component) &&
@@ -803,8 +807,15 @@ export function Salary() {
               <span className="text-[13px] text-[var(--text-primary)]">Exclude this component for the selected employee(s)</span>
             </label>
             {!form.excluded && <>
-              <div className="mb-4"><label className="label">No. of working days</label><input type="number" value={form.working_days} onChange={(e) => set('working_days', e.target.value)} placeholder="e.g. 20" /></div>
-              <div className="mb-4"><label className="label">Amount</label><input type="number" value={form.amount} onChange={(e) => set('amount', e.target.value)} placeholder="0.00" /></div>
+              <div className="mb-4">
+                <label className="label">Amount</label>
+                <input type="number" value={form.amount} onChange={(e) => set('amount', e.target.value)} placeholder="Leave blank to use the paygrade/notch amount" />
+              </div>
+              <div className="mb-4">
+                <label className="label">No. of working days</label>
+                <input type="number" min={0} max={22} value={form.working_days} onChange={(e) => set('working_days', e.target.value)} placeholder="Leave blank for a full month" />
+                <p className="mt-1 text-[11.5px] text-[var(--text-muted)]">Paid as amount × days ÷ 22.</p>
+              </div>
             </>}
           </>
         );

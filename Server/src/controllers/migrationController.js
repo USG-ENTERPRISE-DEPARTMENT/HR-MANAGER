@@ -77,6 +77,16 @@ const getTargets = asyncHandler(async (req, res) => {
   });
 });
 
+// GET /migration/clear-preview
+// What a full LIVE run would clear and keep, with row counts. Read-only; shown on the confirmation
+// so the operator sees exactly what goes before typing MIGRATE LIVE.
+const getClearPreview = asyncHandler(async (req, res) => {
+  const url = process.env.PG_URL;
+  if (!url) return respond.badReq(res, 'No live database is configured (PG_URL).');
+  const { previewClear } = require('../helpers/migration/clearTarget');
+  respond.ok(res, 'Clear preview', { targetDb: describeUrl(url), ...(await previewClear(url)) });
+});
+
 // GET /migration/plan
 // The declared plan: what would move, in what order, and which scopes are on. Static — it reads
 // no database at all, so the UI can render the shape of the migration before connecting.
@@ -234,6 +244,17 @@ const postExecute = asyncHandler(async (req, res) => {
   if (!targetUrl) return respond.badReq(res, `No connection string configured for the ${which} target.`);
 
   const { execute } = require('../helpers/migration/migrationLoader');
+  const { clearTarget, relinkUsers } = require('../helpers/migration/clearTarget');
+
+  // Every FULL run into live starts from a clean database: everything is cleared except logins,
+  // roles/permissions and app setup (see clearTarget.js KEEP). Top-ups never clear — their whole
+  // point is to add to what is already there. Rehearsal is never cleared by this either.
+  const clearFirst = which === 'live' && mode === 'full';
+  const steps = [...STEP_ORDER];
+  if (clearFirst) {
+    steps.splice(1, 0, { key: 'clear', label: 'Back up and clear live data (keeps logins, roles, settings)' });
+    steps.push({ key: 'relink', label: 'Re-link logins to their employees' });
+  }
 
   job = {
     running: true,
@@ -243,7 +264,7 @@ const postExecute = asyncHandler(async (req, res) => {
     startedAt: new Date().toISOString(),
     startedMs: Date.now(),
     currentStep: null,
-    steps: STEP_ORDER.map(s => ({ ...s, state: 'pending', inserted: 0, updated: 0, skipped: 0, notes: [] })),
+    steps: steps.map(s => ({ ...s, state: 'pending', inserted: 0, updated: 0, skipped: 0, notes: [] })),
     error: null,
     elapsedMs: 0,
   };
@@ -276,9 +297,45 @@ const postExecute = asyncHandler(async (req, res) => {
       details: { target: which, targetDb: job.targetDb, createdTables: r.createdTables, applied: r.applied } });
   };
 
+  // Back up + clear (live full runs only). One transaction: if it fails nothing is cleared and the
+  // load does not start. The staff-code links it returns are restored after the load.
+  let userLinks = [];
+  const runClear = async () => {
+    if (!clearFirst) return;
+    job.currentStep = 'clear';
+    const t0 = Date.now();
+    touch('clear', { state: 'running', startedMs: t0 });
+    const r = await clearTarget(targetUrl);
+    userLinks = r.userLinks;
+    job.backupSchema = r.backupSchema;
+    touch('clear', { state: 'done', inserted: 0, updated: 0, skipped: 0, elapsedMs: Date.now() - t0, notes: [
+      `Cleared ${r.clearedRows.toLocaleString()} rows from ${r.clearedTables} table(s)`,
+      `Backup kept in schema ${r.backupSchema}`,
+      `${userLinks.length} login(s) will be re-linked to their employee by staff code`,
+      ...(r.placeholdersRemoved ? [`${r.placeholdersRemoved} placeholder login(s) from an earlier migration removed (recreated by the load)`] : []),
+    ]});
+    logActivity({ module: 'Migration', action: 'live_clear', ...fromReq(req), details: {
+      targetDb: job.targetDb, backupSchema: r.backupSchema, clearedTables: r.clearedTables, clearedRows: r.clearedRows } });
+  };
+
+  const runRelink = async () => {
+    if (!clearFirst) return;
+    job.currentStep = 'relink';
+    const t0 = Date.now();
+    touch('relink', { state: 'running', startedMs: t0 });
+    const r = await relinkUsers(targetUrl, userLinks);
+    touch('relink', { state: 'done', inserted: 0, updated: r.relinked, skipped: r.notFound.length,
+      elapsedMs: Date.now() - t0, notes: [
+        `${r.relinked} login(s) re-linked`,
+        ...(r.notFound.length
+          ? [`Not in the migrated data, so left without an employee link (they can still log in): ${r.notFound.join(', ')}`]
+          : []),
+      ]});
+  };
+
   // Deliberately NOT awaited: a full load runs for about ten minutes, far longer than any sane
   // HTTP timeout. The response returns at once and the client polls GET /migration/job.
-  runSchema().then(() => execute({
+  runSchema().then(runClear).then(() => execute({
     sourceCfg: sourceConfig(req),
     targetUrl,
     mode,
@@ -298,7 +355,7 @@ const postExecute = asyncHandler(async (req, res) => {
         });
       }
     },
-  }))
+  }).then(async (result) => { await runRelink(); return result; }))
     .then((result) => {
       job.running = false;
       job.elapsedMs = result.elapsedMs;
@@ -312,6 +369,9 @@ const postExecute = asyncHandler(async (req, res) => {
     })
     .catch((err) => {
       console.error('[migration] execute failed:', err);
+      // The clear already ran: put logins back on whatever employees DID load, so a failed load
+      // does not also leave every login unlinked. Best effort — the original error is what matters.
+      if (clearFirst && userLinks.length) relinkUsers(targetUrl, userLinks).catch(() => {});
       job.running = false;
       job.error = describeError(err);
       job.finishedAt = new Date().toISOString();
@@ -363,4 +423,4 @@ const getStatus = asyncHandler(async (req, res) => {
     : { running: false });
 });
 
-module.exports = { getTargets, getPlan,postPreflight, getTarget, postDryRun, postExecute, getStatus, getJob, getTopups };
+module.exports = { getTargets, getClearPreview, getPlan,postPreflight, getTarget, postDryRun, postExecute, getStatus, getJob, getTopups };
