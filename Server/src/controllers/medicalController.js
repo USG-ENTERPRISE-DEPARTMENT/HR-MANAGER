@@ -1279,6 +1279,35 @@ exports.getMedicalEnquiryByEmployee = asyncHandler(async (req, res) => {
   const staffRows = await prisma.$queryRaw`SELECT * FROM staffmedical WHERE employee = ${empIdStr} AND status = 'Approved'${Prisma.raw(frag.staff)} ORDER BY id DESC`.catch(() => []);
   const depRows = await prisma.$queryRaw`SELECT * FROM dependentmedical WHERE employee = ${empIdStr} AND status = 'Approved'${Prisma.raw(frag.dep)} ORDER BY id DESC`.catch(() => []);
 
+  // Approved hospital claims: one claim bundles items for many employees, so keep only this
+  // employee's lines. Same filter as computeMedicalBalance, so the rows add up to the utilisation shown.
+  const claims = await prisma.$queryRaw`
+    SELECT id, items, status, approved_date, posted_date, reference_no, invoice_no,
+           (SELECT rh.name FROM registeredhospitals rh WHERE rh.id = hospitalclaims.hospital) AS hospital_name
+    FROM hospitalclaims
+    WHERE status = 'Approved'${Prisma.raw(frag.claim)}
+    ORDER BY id DESC`.catch(() => []);
+  const claimRows = [];
+  for (const c of claims) {
+    let items = [];
+    try { items = JSON.parse(c.items ?? '[]'); } catch {}
+    for (const item of items) {
+      if (String(item.employee_id) !== empIdStr) continue;
+      claimRows.push({
+        claim_id:       c.id,
+        date:           toDateStr(c.approved_date ?? c.posted_date),
+        hospital:       c.hospital_name ?? null,
+        type:           item.type === 'dependent' ? 'Dependent' : 'Staff',
+        dependent_name: item.type === 'dependent' ? (item.dependent_name ?? null) : null,
+        narration:      item.narration || null,
+        invoice_no:     c.invoice_no ?? null,
+        reference_no:   c.reference_no ?? null,
+        cost:           parseFloat(item.amount ?? 0),
+        status:         c.status,
+      });
+    }
+  }
+
   respond.ok(res, 'Employee medical enquiry', serializeMedical({
     employee_id:    String(emp.id),
     employee_empid: emp.employee_id,
@@ -1307,6 +1336,7 @@ exports.getMedicalEnquiryByEmployee = asyncHandler(async (req, res) => {
       hospital:        r.hospital,
       cost:            parseFloat(r.cost ?? 0),
     })),
+    claim_records: claimRows,
   }));
 });
 

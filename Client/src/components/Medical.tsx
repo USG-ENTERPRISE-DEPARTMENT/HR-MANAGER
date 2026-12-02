@@ -1418,6 +1418,38 @@ function MedicalEnquiryDetail({ row, onClose }: { row: any; onClose: () => void 
                   </table>
                 </div>
               </div>
+
+              <div className="bg-[var(--surface)] border border-[var(--border)] rounded-[12px] overflow-hidden">
+                <div className="px-4 py-2.5 border-b border-[var(--border)] bg-[var(--bg)]">
+                  <p className="text-[10px] font-bold syne uppercase tracking-widest text-[var(--text-primary)]">Hospital Claims</p>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse">
+                    <thead><tr>
+                      <th className="th">Date</th><th className="th">Hospital</th>
+                      <th className="th">For</th><th className="th">Narration</th>
+                      <th className="th">Invoice</th>
+                      <th className="th !text-right">Cost</th><th className="th">Status</th>
+                    </tr></thead>
+                    <tbody>
+                      {(detail?.claim_records ?? []).length === 0
+                        ? <tr><td colSpan={7} className="td text-center py-5 text-[var(--text-muted)] text-[12px]">No approved hospital claims</td></tr>
+                        : (detail?.claim_records ?? []).map((r: any, i: number) => (
+                          <tr key={i} className="tr">
+                            <td className="td">{toStr(r.date)}</td>
+                            <td className="td">{r.hospital || '—'}</td>
+                            <td className="td">{r.type === 'Dependent' ? `Dependent${r.dependent_name ? `: ${r.dependent_name}` : ''}` : 'Staff'}</td>
+                            <td className="td">{r.narration || '—'}</td>
+                            <td className="td">{r.invoice_no || '—'}</td>
+                            <td className="td text-right font-medium">{fmt(parseFloat(String(r.cost ?? 0)))}</td>
+                            <td className="td"><StatusPill status={r.status} /></td>
+                          </tr>
+                        ))
+                      }
+                    </tbody>
+                  </table>
+                </div>
+              </div>
             </>
           )}
         </div>
