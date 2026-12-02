@@ -143,7 +143,17 @@ Pointing `PG_URL` at the migration target breaks two things at once, both silent
 It is tempting to repoint `PG_URL` at the rehearsal database to look at the migrated data. That
 works for browsing, but put it back before running another migration.
 
-Note these live in `.env`, not `.env.development` — dotenv loads the former.
+Which file wins: `server.js` loads `.env.${NODE_ENV || 'development'}` FIRST, then `src/app.js`
+loads `.env`. dotenv never overwrites a variable that is already set, so for any key present in
+both, **`.env.development` (or `.env.production` when NODE_ENV=production) wins over `.env`**.
+Keep `PG_URL` and the `MIGRATION_*` keys in one file only. The Migration screen shows the host and
+database each target actually resolved to — check it after every restart.
+
+Before every run (full or top-up, live or rehearsal) the target's schema is brought up to date by
+`ensureSchema.js`: every `*.postgres.sql` manual migration is re-applied in filename order (they are
+all idempotent), creating any missing tables. `codelist_cuid_to_int` is excluded as a one-off
+conversion. If a file fails, the run stops before any data is loaded. `prisma db push` is NOT used
+here — it can drop columns, which is unacceptable against live.
 
 ## The load runs in the API process
 

@@ -179,7 +179,9 @@ let job = null;
 
 /** Steps in the order the loader runs them, with the row counts the dry run predicts. */
 const STEP_ORDER = [
-  { key: 'seed',             label: 'Reference code lists' },
+  // Runs before the loader: creates tables/columns the target is missing (manual migrations).
+  { key: 'schema',           label: 'Schema update (create missing tables)' },
+  { key: 'seed',            label: 'Reference code lists' },
   { key: 'codelists',        label: 'Code lists' },
   { key: 'structures',       label: 'Company structures' },
   { key: 'grades',           label: 'Pay grades and notches' },
@@ -253,9 +255,30 @@ const postExecute = asyncHandler(async (req, res) => {
 
   logActivity({ module: 'Migration', action: 'execute_start', ...fromReq(req), details: { target: which, targetDb: job.targetDb, mode } });
 
+  // Schema first, always: a target that is behind the code (missing tables from newer manual
+  // migrations) would otherwise fail partway through the load. If this fails, nothing is loaded.
+  const runSchema = async () => {
+    const { ensureSchema } = require('../helpers/migration/ensureSchema');
+    job.currentStep = 'schema';
+    const t0 = Date.now();
+    touch('schema', { state: 'running', startedMs: t0 });
+    const r = await ensureSchema(targetUrl);
+    const notes = [
+      `${r.applied.length} migration file(s) applied, ${r.present.length} already in place`,
+      r.createdTables.length
+        ? `Created ${r.createdTables.length} table(s): ${r.createdTables.join(', ')}`
+        : 'No tables were missing',
+      `Tables: ${r.tablesBefore} → ${r.tablesAfter}`,
+    ];
+    touch('schema', { state: 'done', inserted: r.createdTables.length, updated: 0, skipped: 0,
+      elapsedMs: Date.now() - t0, notes });
+    logActivity({ module: 'Migration', action: 'schema_update', ...fromReq(req),
+      details: { target: which, targetDb: job.targetDb, createdTables: r.createdTables, applied: r.applied } });
+  };
+
   // Deliberately NOT awaited: a full load runs for about ten minutes, far longer than any sane
   // HTTP timeout. The response returns at once and the client polls GET /migration/job.
-  execute({
+  runSchema().then(() => execute({
     sourceCfg: sourceConfig(req),
     targetUrl,
     mode,
@@ -275,7 +298,7 @@ const postExecute = asyncHandler(async (req, res) => {
         });
       }
     },
-  })
+  }))
     .then((result) => {
       job.running = false;
       job.elapsedMs = result.elapsedMs;
