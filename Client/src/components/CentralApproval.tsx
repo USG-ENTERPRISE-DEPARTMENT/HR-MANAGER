@@ -195,6 +195,7 @@ function PayrollDetail({ run, onApprove, onReject, onClose, busy }: { run: any; 
     ['Pay Frequency',run.freq_name    || '—'],
     ['Status',       run.status       || '—'],
     ['Deduction Group', run.group_name || '—'],
+    ['Net Pay Credited To', run.net_credit_account || "Employees' bank accounts"],
     ['Submitted By', run.submitted_by_name || run.submitted_by || '—'],
   ];
 

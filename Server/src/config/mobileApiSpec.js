@@ -988,8 +988,8 @@ spec.paths['/payroll/runs/by-reference/{reference}'] = {
                   description:
                     'The cash leg of the journal, reported separately because it is derived '
                     + '(earnings - deductions per employee) rather than read from a payroll column. '
-                    + 'Each line credits the employee\'s own bank account, so there is no single '
-                    + '`glAccount`. Employees whose net is zero or negative are excluded, matching the '
+                    + 'Each line normally credits the employee\'s own bank account and `glAccount` is null. '
+                    + 'When `glAccount` is set, the whole net was credited to that account instead. Employees whose net is zero or negative are excluded, matching the '
                     + 'posting.',
                   properties: {
                     name:          { type: 'string', example: 'Net Pay' },

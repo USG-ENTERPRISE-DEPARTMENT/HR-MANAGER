@@ -427,10 +427,47 @@ async function hasRunTemplateColumn() {
 }
 const RUN_TEMPLATE_NOT_MIGRATED = 'Choosing a report template on a run is not set up on this database yet. Run manual-migrations/20261110_payrollrun_template on it, or leave the template on Automatic.';
 
-/** Add `template_id` to run rows (null when unset or not migrated). */
+// payrollruns.net_credit_account comes from manual-migrations/20261203_payrollrun_net_account. When set, the
+// run's net pay is credited to that one account (e.g. a rice subsidy suspense account) instead of each
+// employee's bank account. A failed check THROWS rather than reading as "not migrated": guessing wrong
+// here would pay employees money meant for the suspense account.
+let netAccountColumn = false;
+async function hasNetAccountColumn() {
+  if (netAccountColumn) return true;
+  const found = await query`
+    SELECT 1 AS ok FROM information_schema.columns
+     WHERE table_name = 'payrollruns' AND column_name = 'net_credit_account'`;
+  netAccountColumn = found.length > 0;
+  return netAccountColumn;
+}
+
+/** The account the run's net pay is credited to, or null for employees' own bank accounts. */
+async function readNetAccount(runId) {
+  if (!(await hasNetAccountColumn())) return null;
+  const [r] = await query`SELECT net_credit_account FROM payrollruns WHERE id = ${BigInt(runId)}`;
+  return String(r?.net_credit_account ?? '').trim() || null;
+}
+
+/** The account sent on the run form: undefined (not sent), null (employees' accounts), the account, or { error }. */
+async function chosenNetAccount(raw) {
+  if (raw === undefined) return undefined;
+  const acct = String(raw ?? '').replace(/\s+/g, '');
+  if (!acct) return null;
+  if (!/^[A-Za-z0-9-]{4,30}$/.test(acct)) return { error: 'The net pay account must be an account number (letters and digits only)' };
+  if (!(await hasNetAccountColumn())) return { error: 'Crediting net pay to one account is not set up on this database yet. Run manual-migrations/20261203_payrollrun_net_account on it first.' };
+  return acct;
+}
+
+/** Add `template_id` and `net_credit_account` to run rows (null when unset or not migrated). */
 async function attachTemplateIds(rows) {
   const list = (Array.isArray(rows) ? rows : [rows]).filter(Boolean);
-  if (!list.length || !(await hasRunTemplateColumn())) return rows;
+  if (!list.length) return rows;
+  if (await hasNetAccountColumn()) {
+    const accts = await query`SELECT id, net_credit_account FROM payrollruns WHERE id IN (${Prisma.join(list.map(r => BigInt(r.id)))})`;
+    const byId = new Map(accts.map(r => [String(r.id), r.net_credit_account || null]));
+    for (const r of list) r.net_credit_account = byId.get(String(r.id)) ?? null;
+  }
+  if (!(await hasRunTemplateColumn())) return rows;
   const found = await query`SELECT id, template_id FROM payrollruns WHERE id IN (${Prisma.join(list.map(r => BigInt(r.id)))})`;
   const m = new Map(found.map(r => [String(r.id), r.template_id != null ? String(r.template_id) : null]));
   for (const r of list) r.template_id = m.get(String(r.id)) ?? null;
@@ -518,6 +555,8 @@ const getRunColumnSuggestion = asyncHandler(async (req, res) => {
     columns: parseTemplateColumns(s.columns), source: s.source,
     // False until manual-migrations/20261110_payrollrun_template is run on this database.
     templateChoiceAvailable: await hasRunTemplateColumn(),
+    // False until manual-migrations/20261203_payrollrun_net_account is run on this database.
+    netAccountAvailable: await hasNetAccountColumn(),
   });
 });
 
@@ -527,6 +566,8 @@ const createPayrollRun = asyncHandler(async (req, res) => {
   if (!pay_frequency)  return respond.badReq(res, 'Pay frequency is required');
   const template = await chosenTemplate(req.body.template_id);
   if (template?.error) return respond.badReq(res, template.error);
+  const netAccount = await chosenNetAccount(req.body.net_credit_account);
+  if (netAccount?.error) return respond.badReq(res, netAccount.error);
   const chosen = await explicitColumns(req.body.columns);
   if (chosen?.error) return respond.badReq(res, chosen.error);
   const columns = chosen !== undefined ? chosen
@@ -539,6 +580,10 @@ const createPayrollRun = asyncHandler(async (req, res) => {
   const rows = await query`${RUNS_SELECT} ORDER BY pr.id DESC LIMIT 1`;
   if (rows[0] && template) {
     await exec`UPDATE payrollruns SET template_id = ${BigInt(template)} WHERE id = ${BigInt(rows[0].id)}`;
+  }
+  if (rows[0] && netAccount) {
+    await exec`UPDATE payrollruns SET net_credit_account = ${netAccount} WHERE id = ${BigInt(rows[0].id)}`;
+    await logAudit(rows[0].id, 'net_account', req, { from: null, to: netAccount });
   }
   await attachTemplateIds(rows[0]);
   respond.created(res, 'Payroll run created', rows[0] || null);
@@ -566,10 +611,23 @@ const updatePayrollRun = asyncHandler(async (req, res) => {
   const columns = chosen !== undefined ? chosen
     : (groupChanged || typeChanged || templateChanged) ? (await suggestRunColumns(deduction_group, payment_type, id, nextTemplate)).columns
     : run.columns;
+  // Where the money goes is part of what was approved, so it cannot change after submission. A GL Failed
+  // run was already approved too: recalculating sends it round for approval again.
+  const netAccount = await chosenNetAccount(req.body.net_credit_account);
+  if (netAccount?.error) return respond.badReq(res, netAccount.error);
+  const currentNetAccount = await readNetAccount(id);
+  const netAccountChanged = netAccount !== undefined && netAccount !== currentNetAccount;
+  if (netAccountChanged && ['Pending Approval', 'Approved', 'GL Failed'].includes(run.status)) {
+    return respond.badReq(res, `Cannot change the net pay account of a run that is ${run.status} — reject or recalculate it first, so the new account is approved`);
+  }
   // An approver is looking at this exact report — its columns and layout must not move under them.
   if (['Pending Approval', 'Approved'].includes(run.status)
       && (String(columns ?? '') !== String(run.columns ?? '') || String(nextTemplate ?? '') !== String(currentTemplate ?? ''))) {
     return respond.badReq(res, `Cannot change the columns or report template of a run that is ${run.status} — withdraw or reject it first`);
+  }
+  if (netAccountChanged) {
+    await exec`UPDATE payrollruns SET net_credit_account = ${netAccount} WHERE id = ${BigInt(id)}`;
+    await logAudit(id, 'net_account', req, { from: currentNetAccount, to: netAccount });
   }
   if (template !== undefined && template !== currentTemplate) {
     await exec`UPDATE payrollruns SET template_id = ${template ? BigInt(template) : null} WHERE id = ${BigInt(id)}`;
@@ -1201,7 +1259,7 @@ const getPayrollByReference = asyncHandler(async (req, res) => {
   const netPayLine = {
     name:          'Net Pay',
     type:          'Credit',
-    glAccount:     null,                        // each line credits the employee's own bank account
+    glAccount:     await readNetAccount(run.id), // null = each line credits the employee's own bank account
     currency:      systemCurrency,
     employeeCount: employees.filter(e => e.netPay > 0).length,
     amount:        round2(employees.reduce((s, e) => s + (e.netPay > 0 ? e.netPay : 0), 0)),
@@ -1268,6 +1326,7 @@ async function buildGLJournal(id) {
   const fallbackExpenseGL   = (process.env.PAYROLL_EXPENSE_GL   || '').trim();
   const fallbackDeductionGL = (process.env.PAYROLL_DEDUCTION_GL || '').trim();
   const fallbackNetGL       = (process.env.PAYROLL_NET_PAYABLE_GL || '').trim();
+  const netCreditAccount    = await readNetAccount(id);
 
   // Per-employee running totals, used to derive the net-pay credit below. Net pay is NOT a stored
   // payroll column — it is always earnings minus deductions — so the cash leg of the journal has to be
@@ -1317,7 +1376,8 @@ async function buildGLJournal(id) {
   }
 
   // ── Net pay credit — the cash leg, one line per employee ─────────────────────
-  // Credited to the employee's bank account (PAYROLL_NET_PAYABLE_GL as fallback) so that
+  // Credited to the run's net pay account when it has one, otherwise to the employee's bank account
+  // (PAYROLL_NET_PAYABLE_GL as fallback), so that
   // debits (gross earnings) = credits (deductions + net pay) for every employee.
   const missingNetAccount = [];
   for (const key of empOrder) {
@@ -1328,11 +1388,12 @@ async function buildGLJournal(id) {
       unmapped.push(`negative net pay for ${agg.name} (${net.toFixed(2)})`);
       continue;
     }
-    const acct = agg.bankAccount || fallbackNetGL;
+    const acct = netCreditAccount || agg.bankAccount || fallbackNetGL;
     if (!acct) { missingNetAccount.push(`${agg.name} (${agg.empCode})`); continue; }
     creditAccounts.push({
       creditAmount: net, creditAccount: acct, creditCurrency: agg.currency,
-      creditNarration: `Net Pay - ${agg.name}`, creditProdRef: agg.crProdRef,
+      // "Net Pay - …" marks an employee's own account in posting errors, which a shared account is not.
+      creditNarration: `${netCreditAccount ? 'Net Credit' : 'Net Pay'} - ${agg.name}`, creditProdRef: agg.crProdRef,
       creditBranch: agg.branch, employeeCode: agg.empCode,
       // Net pay is derived (earnings - deductions), not a stored payrollcolumns row, so it carries a
       // fixed label rather than a column name — every line still has the field populated.
@@ -1346,7 +1407,7 @@ async function buildGLJournal(id) {
 
   return {
     debitAccounts, creditAccounts, totalDr, totalCr, diff, missingNetAccount, unmapped,
-    defaultBranch, systemCurrency, fallbackNetGL,
+    defaultBranch, systemCurrency, fallbackNetGL, netCreditAccount,
   };
 }
 
@@ -1484,6 +1545,7 @@ const finalizePayroll = asyncHandler(async (req, res) => {
   // confirmation — see applyBankConfirmation).
   if (finalStatus === 'Completed') queuePayslipEmails(id);
   const rows = await query`${RUNS_SELECT} WHERE pr.id = ${BigInt(id)}`;
+  await attachTemplateIds(rows);
   // Do not say "finalized" flatly on the GL-success path: the money has not moved until the core
   // banking system approves, and overstating that here is the whole problem being fixed.
   const okMessage = finalStatus === 'Bank Pending'
@@ -1534,6 +1596,7 @@ const retryGLPosting = asyncHandler(async (req, res) => {
         updated_at=NOW() WHERE id=${BigInt(id)}`;
     logActivity({ module: 'Payroll', action: 'gl_retry_success', entityId: String(id), entityName: run.name, ...fromReq(req), details: { documentRef: result.documentRef } });
     const rows = await query`${RUNS_SELECT} WHERE pr.id = ${BigInt(id)}`;
+    await attachTemplateIds(rows);
     respond.ok(res, 'GL posted — awaiting core banking confirmation', rows[0] || null);
   } catch (e) {
     const errData = e.glResponse || e.response?.data || e.message;
@@ -1543,6 +1606,7 @@ const retryGLPosting = asyncHandler(async (req, res) => {
       : { error: errData });
     await exec`UPDATE payrollruns SET payment_log=${logJson}, updated_at=NOW() WHERE id=${BigInt(id)}`;
     const rows = await query`${RUNS_SELECT} WHERE pr.id = ${BigInt(id)}`;
+    await attachTemplateIds(rows);
     respond.ok(res, `GL posting failed. ${e.message}`,
       rows[0] ? {
         ...rows[0], glError: e.message,
@@ -1668,6 +1732,7 @@ const submitPayroll = asyncHandler(async (req, res) => {
   else notifyUsersWithPermission('approve_payroll', { message: 'A payroll run awaits your approval', action: 'Payroll', type: 'payroll', fromUser: req.user?.id }, req.user?.id);
 
   const rows = await query`${RUNS_SELECT} WHERE pr.id = ${BigInt(id)}`;
+  await attachTemplateIds(rows);
   respond.ok(res, 'Submitted for approval', rows[0] || null);
 });
 
@@ -1711,6 +1776,7 @@ const approvePayroll = asyncHandler(async (req, res) => {
       notifyStageApprovers(pending[1], run.name, req);
       logActivity({ module: 'Payroll', action: 'approve_stage', entityId: String(id), entityName: run.name, details: { stage: stage.stage_name }, ...fromReq(req) });
       const rows = await query`${RUNS_SELECT} WHERE pr.id = ${BigInt(id)}`;
+      await attachTemplateIds(rows);
       return respond.ok(res, `"${stage.stage_name}" approved — awaiting the next stage`, rows[0] || null);
     }
     // last stage cleared → final approval below
@@ -1723,6 +1789,7 @@ const approvePayroll = asyncHandler(async (req, res) => {
     notifyUser(run.submitted_by, { message: 'Your payroll run was fully approved', action: 'Payroll', type: 'payroll', fromUser: req.user?.id });
   }
   const rows = await query`${RUNS_SELECT} WHERE pr.id = ${BigInt(id)}`;
+  await attachTemplateIds(rows);
   respond.ok(res, 'Payroll approved', rows[0] || null);
 });
 
@@ -1761,6 +1828,7 @@ const rejectPayroll = asyncHandler(async (req, res) => {
   }
   logActivity({ module: 'Payroll', action: 'reject', entityId: String(id), entityName: run.name, details: { reason: reason?.trim() || null }, ...fromReq(req) });
   const rows = await query`${RUNS_SELECT} WHERE pr.id = ${BigInt(id)}`;
+  await attachTemplateIds(rows);
   respond.ok(res, 'Payroll rejected', rows[0] || null);
 });
 
@@ -1792,6 +1860,9 @@ const duplicatePayrollRun = asyncHandler(async (req, res) => {
   const [source] = await attachTemplateIds([{ id }]);
   if (rows[0] && source.template_id) {
     await exec`UPDATE payrollruns SET template_id = ${BigInt(source.template_id)} WHERE id = ${BigInt(rows[0].id)}`;
+  }
+  if (rows[0] && source.net_credit_account) {
+    await exec`UPDATE payrollruns SET net_credit_account = ${source.net_credit_account} WHERE id = ${BigInt(rows[0].id)}`;
   }
   await attachTemplateIds(rows[0]);
   logActivity({ module: 'Payroll', action: 'duplicate_run', entityId: String(id), entityName: run.name, ...fromReq(req) });
@@ -2077,6 +2148,7 @@ const confirmPayrollManually = asyncHandler(async (req, res) => {
   await applyBankConfirmation(run, { confirmedBy: req.user?.id ?? null, note, req, source: 'manual' });
 
   const rows = await query`${RUNS_SELECT} WHERE pr.id = ${BigInt(id)}`;
+  await attachTemplateIds(rows);
   respond.ok(res, 'Payroll run marked as paid', rows[0] || null);
 });
 
@@ -2268,7 +2340,7 @@ const getPayeReport = asyncHandler(async (req, res) => {
 
 // GET /payroll/runs/:id/gl-summary — the run's journal summarised by side, GL account, column and branch.
 // Read-only: built by the same buildGLJournal that finalize posts, so the figures match the posting.
-// Net pay credits go to each employee's own bank account, so they are shown as one line.
+// Net pay credits go to each employee's own bank account (or the run's net pay account), shown as one line.
 const getGlSummary = asyncHandler(async (req, res) => {
   const id = BigInt(req.params.id);
   const [run] = await query`SELECT id, name, status FROM payrollruns WHERE id = ${id} LIMIT 1`;
@@ -2289,7 +2361,7 @@ const getGlSummary = asyncHandler(async (req, res) => {
   for (const c of j.creditAccounts) {
     const net = c.payrollColumn === 'Net Pay';
     // Net pay lands on per-employee bank accounts (or the net-payable GL fallback): one summary line.
-    add('Credit', net ? (c.creditAccount === j.fallbackNetGL ? c.creditAccount : 'Employee bank accounts') : c.creditAccount,
+    add('Credit', net && !j.netCreditAccount ? (c.creditAccount === j.fallbackNetGL ? c.creditAccount : 'Employee bank accounts') : c.creditAccount,
       c.payrollColumn, net ? '' : c.creditBranch, c.creditAmount);
   }
 

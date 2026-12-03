@@ -3258,6 +3258,9 @@ model payrollruns {
   // The report template (payslip_settings.id) chosen on the run form. NULL = matched by payment type
   // + group. See manual-migrations/20261110_payrollrun_template.
   template_id       BigInt?
+  // Net pay is credited to this account instead of employees' bank accounts. NULL = employees' accounts.
+  // See manual-migrations/20261203_payrollrun_net_account.
+  net_credit_account String?            @db.VarChar(50)
 }
 
 // Per-run snapshot of the configured multi-stage approval flow + each stage's outcome. Written when a

@@ -74,6 +74,8 @@ interface PayrollRun {
   payment_type_id: string | null; type_name: string | null;
   // The run's own column list (JSON array of payroll column ids) and its chosen report template.
   columns?: string | null; template_id?: string | null;
+  // Net pay is credited here instead of to employees' bank accounts (null = employees' accounts).
+  net_credit_account?: string | null;
   // 'Bank Pending' = the GL accepted the journal, but core banking still has to approve it before
   // anyone is paid. 'Completed' means bank-confirmed (or finalized with GL posting switched off).
   status: 'Draft' | 'Processing' | 'Pending Approval' | 'Rejected' | 'Approved' | 'Completed' | 'GL Failed' | 'Bank Pending';
@@ -255,7 +257,7 @@ const BLANK_PE  = { employee: '', pay_frequency: '', currency: '', deduction_gro
 const BLANK_PF  = { name: '', description: '', sort_order: '' };
 // template_id: '' = match the report template automatically. A chosen template also decides which
 // columns the run calculates (the server applies it on save).
-const BLANK_RUN = { name: '', pay_frequency: '', date_start: '', date_end: '', deduction_group: '', payment_type: '', template_id: '' };
+const BLANK_RUN = { name: '', pay_frequency: '', date_start: '', date_end: '', deduction_group: '', payment_type: '', template_id: '', net_credit_account: '' };
 /** The run form's fields for an existing run (edit or duplicate). */
 const runFormFrom = (run: PayrollRun, name = run.name) => ({
   name,
@@ -265,6 +267,7 @@ const runFormFrom = (run: PayrollRun, name = run.name) => ({
   deduction_group: run.deduction_group != null ? String(run.deduction_group) : '',
   payment_type: run.payment_type_id != null ? String(run.payment_type_id) : '',
   template_id: run.template_id != null ? String(run.template_id) : '',
+  net_credit_account: run.net_credit_account ?? '',
 });
 
 const fmt = (n: number) =>
@@ -1140,6 +1143,9 @@ function PayrollGrid({
               {activeRun.freq_name ?? '—'}
               {activeRun.date_start && ` · ${formatDmy(activeRun.date_start, '')} → ${formatDmy(activeRun.date_end)}`}
             </p>
+            {activeRun.net_credit_account && (
+              <p className="text-[12px] text-[var(--warning)] mt-0.5">Net pay is credited to account {activeRun.net_credit_account}, not to employees</p>
+            )}
           </div>
         </div>
         <div className="flex gap-2 flex-wrap items-center">
@@ -1858,6 +1864,10 @@ export function Payroll() {
 
   // ── Grid state ──────────────────────────────────────────────────────────────
   const [activeRunId,       setActiveRunId]       = useState<string | null>(null);
+  // The run on screen now. A slow response for a run already left must not fill the next run's grid
+  // (e.g. a large Permanent run arriving late would show its staff under Management).
+  const activeRunIdRef = useRef<string | null>(null);
+  activeRunIdRef.current = activeRunId;
   const [activeRun,         setActiveRun]         = useState<PayrollRun | null>(null);
   const activeRunPaymentType = ptRows.find((pt: PaymentType) => String(pt.id) === String(activeRun?.payment_type_id));
   const payslipEnabled = !activeRun?.payment_type_id || !!activeRunPaymentType?.generate_payslip;
@@ -2139,13 +2149,14 @@ export function Payroll() {
     setEditMode(false);
     try {
       const res = await api.get(`/payroll/runs/${run.id}/data`);
+      if (activeRunIdRef.current !== run.id) return;
       const rd  = res.data.data;
       setGridData(Array.isArray(rd) ? rd : (rd?.cells || []));
       setStaleColumnCount(rd?.staleColumnCount ?? 0);
       setRunTemplate(rd?.reportTemplate ?? null);
       setTemplateFrozen(!!rd?.templateFrozen);
-    } catch { toast.error('Failed to load payroll data'); }
-    finally { setGridLoading(false); }
+    } catch { if (activeRunIdRef.current === run.id) toast.error('Failed to load payroll data'); }
+    finally { if (activeRunIdRef.current === run.id) setGridLoading(false); }
   }
 
   async function saveRun() {
@@ -2192,9 +2203,13 @@ export function Payroll() {
   // Choosing a report template needs payrollruns.template_id (manual migration 20261110_payrollrun_template).
   // The server says whether its database has it; until then the field is shown disabled with the reason.
   const [runTplChoice, setRunTplChoice] = useState(true);
+  const [netAcctChoice, setNetAcctChoice] = useState(true);
   function checkTemplateChoice() {
     api.get('/payroll/runs/column-suggestion')
-      .then(r => setRunTplChoice(r.data?.data?.templateChoiceAvailable !== false))
+      .then(r => {
+        setRunTplChoice(r.data?.data?.templateChoiceAvailable !== false);
+        setNetAcctChoice(r.data?.data?.netAccountAvailable === true);
+      })
       .catch(() => {});
   }
   function setRunKey(key: 'deduction_group' | 'payment_type' | 'template_id', value: string) {
@@ -2229,12 +2244,13 @@ export function Payroll() {
         api.get(`/payroll/runs/${activeRunId}/data`),
         api.get('/payroll/runs'),
       ]);
+      setRunRows(runsRes.data.data || []);
+      if (activeRunIdRef.current !== activeRunId) return;
       const rd = dataRes.data.data;
       setGridData(Array.isArray(rd) ? rd : (rd?.cells || []));
       setStaleColumnCount(rd?.staleColumnCount ?? 0);
       setRunTemplate(rd?.reportTemplate ?? null);
       setTemplateFrozen(!!rd?.templateFrozen);
-      setRunRows(runsRes.data.data || []);
       const updated = (runsRes.data.data || []).find((r: PayrollRun) => r.id === activeRunId);
       if (updated) setActiveRun(updated);
     } catch (e: any) { toast.error(e.response?.data?.message || 'Generation failed'); }
@@ -3991,6 +4007,14 @@ export function Payroll() {
                     placeholder="Automatic"
                     disabled={!runTplChoice}
                   />
+                </FormField>
+                <FormField label="Credit Net Pay To"
+                  hint={netAcctChoice
+                    ? "Leave blank to pay each employee's bank account. Enter an account (e.g. a suspense account) to credit the whole net there instead."
+                    : "Not available yet: run the migration 20261203_payrollrun_net_account on this database, then reopen this form."}>
+                  <input className={inputClass} value={runForm.net_credit_account} maxLength={30} disabled={!netAcctChoice}
+                    onChange={e => setRunForm(f => ({ ...f, net_credit_account: e.target.value }))}
+                    placeholder="Employees' bank accounts" />
                 </FormField>
               </div>
             </FormModal>

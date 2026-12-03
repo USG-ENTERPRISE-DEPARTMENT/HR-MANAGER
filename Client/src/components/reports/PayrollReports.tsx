@@ -60,11 +60,13 @@ export function GeneralPayrollReport({ onClose, canExport }: Props) {
   useEffect(() => {
     setData(null);
     if (!run) return;
+    let current = true; // a slow response for a run no longer selected is ignored
     setBusyLoading(true);
     api.get(`/payroll/runs/${run}/data`)
-      .then(r => setData(r.data.data ?? null))
-      .catch(e => toast.error(e?.response?.data?.message ?? 'Failed to load payroll run data'))
-      .finally(() => setBusyLoading(false));
+      .then(r => { if (current) setData(r.data.data ?? null); })
+      .catch(e => { if (current) toast.error(e?.response?.data?.message ?? 'Failed to load payroll run data'); })
+      .finally(() => { if (current) setBusyLoading(false); });
+    return () => { current = false; };
   }, [run]);
 
   const report = useMemo(() => {
@@ -128,11 +130,13 @@ export function PayeReport({ onClose, canExport }: Props) {
   useEffect(() => {
     setData(null);
     if (!run) return;
+    let current = true; // a slow response for a run no longer selected is ignored
     setBusyLoading(true);
     api.get(`/payroll/runs/${run}/paye-report`)
-      .then(r => setData(r.data.data ?? null))
-      .catch(e => toast.error(e?.response?.data?.message ?? 'Failed to load the PAYE report'))
-      .finally(() => setBusyLoading(false));
+      .then(r => { if (current) setData(r.data.data ?? null); })
+      .catch(e => { if (current) toast.error(e?.response?.data?.message ?? 'Failed to load the PAYE report'); })
+      .finally(() => { if (current) setBusyLoading(false); });
+    return () => { current = false; };
   }, [run]);
 
   const INFO = ['TIN NUMBER', 'EMPLOYEE ID', 'EMPLOYEE NAME', 'DATE OF ENTRY', 'DATE OF BIRTH', 'GENDER', 'DESIGNATION'];
@@ -193,11 +197,13 @@ export function GlSummaryReport({ onClose, canExport }: Props) {
   useEffect(() => {
     setData(null);
     if (!run) return;
+    let current = true; // a slow response for a run no longer selected is ignored
     setBusyLoading(true);
     api.get(`/payroll/runs/${run}/gl-summary`)
-      .then(r => setData(r.data.data ?? null))
-      .catch(e => toast.error(e?.response?.data?.message ?? 'Failed to load the GL summary'))
-      .finally(() => setBusyLoading(false));
+      .then(r => { if (current) setData(r.data.data ?? null); })
+      .catch(e => { if (current) toast.error(e?.response?.data?.message ?? 'Failed to load the GL summary'); })
+      .finally(() => { if (current) setBusyLoading(false); });
+    return () => { current = false; };
   }, [run]);
 
   const HEADERS = ['Side', 'GL Account', 'Component', 'Branch', 'Lines', 'Debit', 'Credit'];
